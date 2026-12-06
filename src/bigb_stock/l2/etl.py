@@ -28,6 +28,7 @@ import sys
 import tarfile
 import tempfile
 import threading
+import time
 import zipfile
 import zlib
 from collections.abc import Iterable
@@ -732,6 +733,28 @@ def compact_year_staging(
     return written_files
 
 
+def _fmt_duration(seconds: float) -> str:
+    """将秒数格式化为简洁可读时长（如 ``18.4s`` / ``4m12s`` / ``2h15m``）。"""
+    sec = max(0.0, float(seconds))
+    if sec < 60.0:
+        return f"{sec:.1f}s"
+    total = int(round(sec))
+    h, rem = divmod(total, 3600)
+    m, s = divmod(rem, 60)
+    if h > 0:
+        return f"{h}h{m:02d}m"
+    return f"{m}m{s:02d}s"
+
+
+def _progress_bar(done: int, total: int, width: int = 20) -> str:
+    """生成纯 ASCII 固定宽度进度条（兼容 Windows PowerShell / Linux 终端）。"""
+    if total <= 0:
+        return "[" + "." * width + "]"
+    ratio = min(1.0, max(0.0, done / total))
+    filled = int(round(ratio * width))
+    return "[" + "#" * filled + "." * (width - filled) + "]"
+
+
 def run_l2_etl(cfg: L2ETLConfig) -> L2ETLReport:
     """运行端到端 L2 逐笔转置与聚合流水线（按剩余性能 70% 硬顶调度，按日 × 输出类型断点续跑）。"""
     sources = discover_daily_archives(cfg.source_dir, start_date=cfg.start_date, end_date=cfg.end_date)
@@ -748,7 +771,7 @@ def run_l2_etl(cfg: L2ETLConfig) -> L2ETLReport:
         f"[l2_etl] 资源硬顶：线程 {budget.workers}（空闲核 {budget.cpu_idle}/{budget.cpu_total}）| "
         f"内存 {budget.mem_budget_bytes / 1024**2:.0f} MB（剩余 {budget.mem_available_bytes / 1024**2:.0f} MB × "
         f"{budget.fraction:.0%}，来源 {budget.mem_source}）| 逐笔名单 "
-        f"{'全市场' if cfg.tick_symbols is None else f'{len(cfg.tick_symbols)} 只'}"
+        f"{'关闭(--no-ticks)' if not cfg.write_by_stock_ticks else ('全市场' if cfg.tick_symbols is None else f'{len(cfg.tick_symbols)} 只')}"
     )
 
     wanted = [
@@ -762,6 +785,15 @@ def run_l2_etl(cfg: L2ETLConfig) -> L2ETLReport:
     state = _load_checkpoint(state_path)
     done: dict[str, set[str]] = {k: set(state["completed"].get(k, [])) for k in OUTPUT_KEYS}
 
+    total_days = len(sources)
+    pending_days = sum(
+        1 for s in sources if any(not (cfg.resume and s.trade_date in done[k]) for k in wanted)
+    )
+    already_done_days = total_days - pending_days
+    logger.info(
+        f"[l2_etl] 任务总计 {total_days} 个交易日（断点已完成 {already_done_days} 天，本次待洗 {pending_days} 天）"
+    )
+
     years_order: list[str] = []
     by_year: dict[str, list[DailyArchiveSource]] = {}
     for s in sources:
@@ -771,6 +803,9 @@ def run_l2_etl(cfg: L2ETLConfig) -> L2ETLReport:
             by_year[y] = []
         by_year[y].append(s)
 
+    run_start = time.monotonic()
+    attempted_this_run = 0
+
     for year in years_order:
         year_sources = by_year[year]
         year_had_ticks = False
@@ -779,12 +814,16 @@ def run_l2_etl(cfg: L2ETLConfig) -> L2ETLReport:
             if not todo:
                 report.skipped_days += 1
                 continue
+            day_t0 = time.monotonic()
             try:
                 res = process_single_day(src, cfg, budget=budget, outputs=todo)
             except Exception as exc:
+                attempted_this_run += 1
                 logger.error(f"[l2_etl] {src.trade_date} ({src.path.name}) 处理失败: {exc}")
                 report.failed_days.append({"trade_date": src.trade_date, "error": str(exc)})
                 continue
+            day_sec = time.monotonic() - day_t0
+            attempted_this_run += 1
             report.processed_days += 1
             report.total_stocks_parsed += int(res["stocks"])
             report.total_ticks_written += int(res["ticks"])
@@ -797,11 +836,22 @@ def run_l2_etl(cfg: L2ETLConfig) -> L2ETLReport:
                 done[k].add(src.trade_date)
             state["completed"] = {k: sorted(v) for k, v in done.items()}
             _save_checkpoint(state_path, state)
-            if idx % 10 == 0 or idx == len(year_sources):
-                logger.info(
-                    f"[l2_etl] {year} 进度 {idx}/{len(year_sources)} | 最近={src.trade_date} "
-                    f"股数={res['stocks']} 逐笔股数={res['tick_stocks']} 笔数={res['ticks']:,}"
-                )
+
+            done_total = already_done_days + attempted_this_run
+            pct = (done_total / total_days * 100.0) if total_days else 100.0
+            remaining = max(0, pending_days - attempted_this_run)
+            avg_sec = (time.monotonic() - run_start) / max(1, attempted_this_run)
+            eta = _fmt_duration(avg_sec * remaining) if remaining > 0 else "0.0s"
+            bar = _progress_bar(done_total, total_days)
+            tick_info = (
+                f" | 逐笔 {res['tick_stocks']}股/{res['ticks']:,}笔"
+                if res["ticks"] > 0
+                else ""
+            )
+            logger.info(
+                f"[l2_etl] {bar} {pct:5.1f}% ({done_total}/{total_days}) | {year} {idx}/{len(year_sources)} | "
+                f"{src.trade_date} {res['stocks']}股 | 本日 {_fmt_duration(day_sec)} | 预计剩余 {eta}{tick_info}"
+            )
 
         staging_year = cfg.store_dir / "_staging" / year
         if "ticks" in wanted and (year_had_ticks or staging_year.exists()):
