@@ -1,0 +1,661 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0" />
+  <title>bigb_stock — 专业量化看盘与复盘终端</title>
+  <link rel="stylesheet" href="/assets/styles/terminal.css" />
+  <script src="/assets/vendor/lightweight-charts.standalone.production.js"></script>
+</head>
+<body>
+  <header class="top-nav">
+    <div class="nav-brand">
+      <span class="brand-mark">BIGB</span>
+      <span class="brand-name">bigb_stock</span>
+      <span class="badge badge-accent" id="nav-tier-badge">PRO</span>
+    </div>
+
+    <nav class="nav-tabs" id="main-nav-tabs" role="tablist">
+      <button class="nav-tab active" data-view="terminal">自选看盘</button>
+      <button class="nav-tab" data-view="cases">案例知识库</button>
+      <button class="nav-tab" data-view="sentiment">市场情绪</button>
+      <button class="nav-tab" data-view="dsl-lab">公式实验室</button>
+      <button class="nav-tab" data-view="system">系统运维</button>
+    </nav>
+
+    <div class="nav-actions">
+      <span class="status-dot" id="nav-health-dot" title="API 状态"></span>
+      <span class="muted small" id="nav-status-text">未登录</span>
+      <button class="btn btn-sm" id="btn-auth-toggle">登录</button>
+    </div>
+  </header>
+
+  <main class="workspace-root">
+    <!-- ==================== VIEW 1: 自选看盘终端 ==================== -->
+    <section class="view-panel active" id="view-terminal">
+      <div class="mobile-subtabs" id="terminal-mobile-tabs">
+        <button class="pill active" data-pane="chart">图表</button>
+        <button class="pill" data-pane="watch">自选列表</button>
+        <button class="pill" data-pane="inspector">复盘/警报</button>
+      </div>
+
+      <div class="terminal-grid" id="terminal-grid" data-mobile-pane="chart">
+        <!-- Left Rail: Search & Watchlist -->
+        <aside class="panel rail-left">
+          <div class="panel-head">
+            <input
+              type="search"
+              id="stock-search-input"
+              class="input input-full"
+              placeholder="搜代码 / 名称 / 行业 / 地域..."
+              autocomplete="off"
+            />
+          </div>
+          <div class="search-dropdown hidden" id="stock-search-results"></div>
+
+          <div class="group-bar" id="watch-group-bar">
+            <button class="pill active" data-group="">全部</button>
+          </div>
+
+          <div class="watch-list" id="watch-list">
+            <div class="empty-hint">登录后加载自选股池</div>
+          </div>
+        </aside>
+
+        <!-- Center Stage: Toolbar, Multi-Instance Indicators & TradingView Chart -->
+        <section class="panel stage-center">
+          <div class="chart-toolbar">
+            <div class="symbol-header">
+              <span class="symbol-code mono" id="active-symbol-code">000001.SZ</span>
+              <span class="symbol-name" id="active-symbol-name">平安银行</span>
+              <span class="badge badge-muted" id="active-symbol-meta">--</span>
+              <button type="button" class="btn btn-xs btn-watch-star" id="btn-toggle-watch" title="一键加入或移除自选">☆ 加自选</button>
+            </div>
+
+            <div class="tf-controls">
+              <div class="pill-group" id="tf-pills">
+                <button class="pill" data-tf="1m">1m</button>
+                <button class="pill" data-tf="5m">5m</button>
+                <button class="pill" data-tf="15m">15m</button>
+                <button class="pill" data-tf="30m">30m</button>
+                <button class="pill" data-tf="60m">60m</button>
+                <button class="pill active" data-tf="1D">1D</button>
+                <button class="pill" data-tf="1W">1W</button>
+                <button class="pill" data-tf="1M">1M</button>
+              </div>
+              <input
+                type="text"
+                id="custom-tf-input"
+                class="input input-xs mono"
+                placeholder="8m / 3D"
+                title="输入自定义周期如 8m、12m、3D 后按回车"
+              />
+              <div class="pill-group" id="adj-pills">
+                <button class="pill active" data-adj="qfq">前复权</button>
+                <button class="pill" data-adj="raw">不复权</button>
+              </div>
+              <button class="btn btn-sm" id="btn-export-png" title="下载高清暗色 PNG">PNG</button>
+            </div>
+          </div>
+
+          <!-- Multi-Instance Indicator & Preset Bar -->
+          <div class="indicator-toolbar">
+            <div class="preset-group">
+              <select id="preset-select" class="select select-sm" title="图表指标预设"></select>
+              <button class="btn btn-xs" id="btn-save-preset">存预设</button>
+            </div>
+
+            <div class="ind-chips" id="active-ind-chips"></div>
+
+            <div class="ind-add-form">
+              <select id="ind-tpl-select" class="select select-sm">
+                <option value="MA">MA (可多条)</option>
+                <option value="EMA">EMA (可多条)</option>
+                <option value="MACD">MACD</option>
+                <option value="BOLL">BOLL</option>
+                <option value="ATR">ATR</option>
+                <option value="ATR_PCT">ATR%</option>
+                <option value="HV">HV</option>
+                <option value="BBW">BBW</option>
+              </select>
+              <input
+                type="text"
+                id="ind-param-input"
+                class="input input-param mono"
+                value="5,10,20,60"
+                placeholder="如 5,10,20,60"
+                title="自定义参数：MA/EMA 填多周期如 5,10,20,60；MACD 填 快,慢,信号 如 12,26,9；BOLL 填 周期,倍数 如 20,2.0"
+              />
+              <button type="button" class="btn btn-xs btn-primary" id="btn-add-ind-inst">+ 叠加</button>
+            </div>
+          </div>
+
+          <!-- TradingView Style Drawing & Ruler Toolbar -->
+          <div class="draw-toolbar" id="draw-toolbar">
+            <div class="pill-group" id="draw-tool-pills">
+              <button type="button" class="pill active" data-draw-tool="pointer" title="指针拖拽缩放 (ESC)">👆 指针</button>
+              <button type="button" class="pill" data-draw-tool="ruler" title="尺子：两点测涨跌幅/K线数/成交量">📏 尺子</button>
+              <button type="button" class="pill" data-draw-tool="trend" title="趋势线：两点连线">／ 趋势线</button>
+              <button type="button" class="pill" data-draw-tool="ray" title="射线：向右延伸">↗ 射线</button>
+              <button type="button" class="pill" data-draw-tool="hline" title="水平参考线：单点画全宽价位线">━ 水平线</button>
+              <button type="button" class="pill" data-draw-tool="rect" title="箱体：两点画供需/支撑压力色带">▭ 箱体</button>
+            </div>
+            <div class="draw-style-controls">
+              <input type="color" id="draw-color-input" class="color-picker-xs" value="#f59e0b" title="画线颜色" />
+              <select id="draw-style-select" class="select select-sm" title="画线线型">
+                <option value="solid">实线</option>
+                <option value="dashed">虚线</option>
+                <option value="dotted">点线</option>
+              </select>
+              <select id="draw-width-select" class="select select-sm" title="画线粗细">
+                <option value="1">1px</option>
+                <option value="2" selected>2px</option>
+                <option value="3">3px</option>
+              </select>
+              <button type="button" class="pill active" id="btn-draw-magnet" title="磁铁吸附：自动贴合 K 线 OHLC 精准价位">🧲 磁铁</button>
+              <button type="button" class="btn btn-xs" id="btn-draw-undo" title="撤销上一条 (Ctrl/Cmd+Z)">↩ 撤销</button>
+              <button type="button" class="btn btn-xs" id="btn-draw-clear" title="清空当前标的画线">🗑 清空</button>
+              <span class="muted small mono" id="draw-count-badge"></span>
+            </div>
+          </div>
+
+          <!-- Crosshair OHLC + AMP / TR / TRF HUD -->
+          <div class="ohlc-hud mono" id="terminal-ohlc-hud">
+            移动鼠标查看 OHLC · 振幅(AMP) · 名义换手(TR) · 自由换手(TRF)
+          </div>
+
+          <!-- Main Candle + Volume Canvas + Dynamic Synced Sub-Panes -->
+          <div class="chart-canvas-wrap">
+            <div class="chart-status-badge hidden" id="terminal-chart-status"></div>
+            <div class="chart-main" id="terminal-chart-main"></div>
+            <div class="chart-subpanes" id="terminal-chart-subpanes"></div>
+          </div>
+        </section>
+
+        <!-- Right Rail: Watch Notes/Alerts, AI Review/Profile, Save Case -->
+        <aside class="panel rail-right">
+          <div class="subtab-bar" id="inspector-tabs">
+            <button class="subtab active" data-tab="watch">备注与警报</button>
+            <button class="subtab" data-tab="review">AI 复盘</button>
+            <button class="subtab" data-tab="save-case">存经典案例</button>
+          </div>
+
+          <!-- Tab 1: Watch & Alert Form -->
+          <div class="inspector-body active" id="inspector-watch">
+            <form id="watch-edit-form" class="form-stack">
+              <div class="form-row-2">
+                <label class="field">
+                  <span>分组</span>
+                  <input type="text" id="w-group" class="input" value="default" />
+                </label>
+                <label class="field field-check">
+                  <span>启用盯盘</span>
+                  <input type="checkbox" id="w-enabled" checked />
+                </label>
+              </div>
+              <div class="form-row-2">
+                <label class="field">
+                  <span>买区下沿</span>
+                  <input type="number" step="0.01" id="w-buy-low" class="input mono" placeholder="0.00" />
+                </label>
+                <label class="field">
+                  <span>买区上沿</span>
+                  <input type="number" step="0.01" id="w-buy-high" class="input mono" placeholder="0.00" />
+                </label>
+              </div>
+              <div class="form-row-2">
+                <label class="field">
+                  <span>突破警报价</span>
+                  <input type="number" step="0.01" id="w-breakout" class="input mono" placeholder="0.00" />
+                </label>
+                <label class="field">
+                  <span>硬止损价</span>
+                  <input type="number" step="0.01" id="w-stoploss" class="input mono" placeholder="0.00" />
+                </label>
+              </div>
+              <div class="form-row-2">
+                <label class="field">
+                  <span>开盘下限 %</span>
+                  <input type="number" step="0.1" id="w-open-min" class="input mono" value="-4.0" />
+                </label>
+                <label class="field">
+                  <span>开盘上限 %</span>
+                  <input type="number" step="0.1" id="w-open-max" class="input mono" value="6.0" />
+                </label>
+              </div>
+              <label class="field">
+                <span>个人逻辑与复盘备注</span>
+                <textarea id="w-note" class="textarea" rows="4" placeholder="记录支撑/阻力、放量条件与纪律..."></textarea>
+              </label>
+              <div class="btn-row">
+                <button type="submit" class="btn btn-primary flex-1">保存并同步自选</button>
+                <button type="button" class="btn btn-danger" id="btn-delete-watch">移除</button>
+              </div>
+            </form>
+
+            <div class="section-divider">历史触发警报</div>
+            <div class="mini-list" id="symbol-alert-list">
+              <div class="empty-hint">暂无警报记录</div>
+            </div>
+          </div>
+
+          <!-- Tab 2: AI Review, Skills & Wind MCP -->
+          <div class="inspector-body inspector-review-pane" id="inspector-review">
+            <div class="profile-meta" id="stock-profile-card">选择标的加载基础档案</div>
+            <div class="form-stack review-controls">
+              <label class="field">
+                <span>分析流派 Skill（热插拔）</span>
+                <select id="review-skill-select" class="select"></select>
+              </label>
+              <div class="form-row-2">
+                <label class="field">
+                  <span>AI 模型（动态拉取）</span>
+                  <select id="review-model-select" class="select">
+                    <option value="">默认配置模型</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>思考强度</span>
+                  <select id="review-thinking-select" class="select">
+                    <option value="">默认</option>
+                    <option value="minimal">极轻 (minimal)</option>
+                    <option value="low">轻度 (low)</option>
+                    <option value="medium">中度 (medium)</option>
+                    <option value="high">深度 (high)</option>
+                    <option value="xhigh">极限 (xhigh)</option>
+                  </select>
+                </label>
+              </div>
+              <label class="field">
+                <span>补充提问（含「用wind」将附带公告扫雷）</span>
+                <input type="text" id="review-prompt-input" class="input" placeholder="例：检查双布林收口与供需位" />
+              </label>
+              <div class="btn-row">
+                <button type="button" class="btn btn-primary flex-1" id="btn-run-ai-review">执行 AI 复盘</button>
+                <button type="button" class="btn btn-wind" id="btn-run-wind-check">Wind 扫雷</button>
+              </div>
+            </div>
+            <div class="review-output" id="ai-review-output">
+              <div class="review-empty-card">
+                <div class="review-empty-title">按需复盘 · 两段物理隔离</div>
+                <div class="muted small">点击上方按钮：先展示 0% AI 客观原值事实，再生成结构化 AI 解读</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Tab 3: Save Classic Case -->
+          <div class="inspector-body" id="inspector-save-case">
+            <form id="save-case-form" class="form-stack">
+              <label class="field">
+                <span>案例标题</span>
+                <input type="text" id="c-title" class="input" required placeholder="例：双布林低位放量突破模板" />
+              </label>
+              <div class="form-row-2">
+                <label class="field">
+                  <span>开始日 YYYYMMDD</span>
+                  <input type="text" id="c-start-date" class="input mono" required placeholder="20261101" />
+                </label>
+                <label class="field">
+                  <span>结束日 YYYYMMDD</span>
+                  <input type="text" id="c-end-date" class="input mono" required placeholder="20261204" />
+                </label>
+              </div>
+              <div class="form-row-2">
+                <label class="field">
+                  <span>结果标签</span>
+                  <select id="c-outcome" class="select">
+                    <option value="win">win (正例)</option>
+                    <option value="loss">loss (反例)</option>
+                    <option value="breakeven">breakeven</option>
+                    <option value="miss">miss (踏空)</option>
+                    <option value="watchlist">watchlist</option>
+                  </select>
+                </label>
+                <label class="field">
+                  <span>标签（逗号分隔）</span>
+                  <input type="text" id="c-tags" class="input" placeholder="双布林,回踩EMA20" />
+                </label>
+              </div>
+              <label class="field">
+                <span>大盘背景 (market_context)</span>
+                <input type="text" id="c-context" class="input" placeholder="大盘站上EMA20放量" />
+              </label>
+              <label class="field">
+                <span>形态结构 (setup_summary)*</span>
+                <textarea id="c-setup" class="textarea" rows="2" required placeholder="缩量回踩EMA20且布林带收口"></textarea>
+              </label>
+              <label class="field">
+                <span>入场触发 (entry_logic)*</span>
+                <textarea id="c-entry" class="textarea" rows="2" required placeholder="放量阳线突破前高"></textarea>
+              </label>
+              <label class="field">
+                <span>风控止损 (risk_control)*</span>
+                <textarea id="c-risk" class="textarea" rows="2" required placeholder="跌破信号K低点止损"></textarea>
+              </label>
+              <label class="field">
+                <span>复盘总结 (lesson)</span>
+                <textarea id="c-lesson" class="textarea" rows="2" placeholder="可复用规律..."></textarea>
+              </label>
+              <button type="submit" class="btn btn-primary">冻结特征与截图并入库</button>
+            </form>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 2: 经典案例知识库 & 同屏对比 ==================== -->
+    <section class="view-panel" id="view-cases">
+      <div class="split-2-layout">
+        <aside class="panel">
+          <div class="panel-head row-gap">
+            <input type="text" id="case-filter-tag" class="input flex-1" placeholder="按标签筛选..." />
+            <select id="case-filter-outcome" class="select select-sm">
+              <option value="">全部结果</option>
+              <option value="win">win</option>
+              <option value="loss">loss</option>
+              <option value="miss">miss</option>
+            </select>
+            <button class="btn btn-sm btn-primary" id="btn-cases-refresh">刷新</button>
+          </div>
+          <div class="panel-head row-gap">
+            <input type="text" id="case-match-symbol" class="input flex-1 mono" placeholder="输入标的匹配相似案例 (如 000001.SZ)" />
+            <button class="btn btn-sm" id="btn-cases-match">匹配相似</button>
+          </div>
+          <div class="case-list" id="cases-list">
+            <div class="empty-hint">暂无已收藏案例</div>
+          </div>
+        </aside>
+
+        <section class="panel case-compare-stage">
+          <div class="panel-head row-between">
+            <strong id="case-detail-title">选择左侧案例查看详情与同屏对比</strong>
+            <div class="row-gap">
+              <input type="text" id="case-compare-symbol" class="input input-sm mono" value="000001.SZ" />
+              <button class="btn btn-sm btn-primary" id="btn-case-compare">同屏对比</button>
+            </div>
+          </div>
+          <div class="dual-chart-grid">
+            <div class="subchart-box">
+              <div class="subchart-head">当前标的 K 线 (<span id="cmp-cur-label">--</span>)</div>
+              <div class="compare-chart-canvas" id="cmp-chart-current"></div>
+            </div>
+            <div class="subchart-box">
+              <div class="subchart-head">历史经典案例 (<span id="cmp-case-label">--</span>)</div>
+              <div class="compare-chart-canvas" id="cmp-chart-case"></div>
+            </div>
+          </div>
+          <div class="table-wrap" id="case-diff-table-wrap">
+            <div class="empty-hint">点击「同屏对比」生成 0% AI 客观原值差异表</div>
+          </div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 3: 市场情绪与短线选股 ==================== -->
+    <section class="view-panel" id="view-sentiment">
+      <div class="panel">
+        <div class="panel-head row-between">
+          <strong>市场情绪周期 · 连板梯队 · 炸板 · 题材强度 · 龙虎榜</strong>
+          <div class="row-gap">
+            <input type="text" id="sentiment-date-input" class="input input-sm mono" placeholder="YYYYMMDD (留空最新)" />
+            <button class="btn btn-sm btn-primary" id="btn-sentiment-refresh">加载数据</button>
+          </div>
+        </div>
+        <div class="kpi-strip" id="sentiment-kpi-strip"></div>
+        <div class="sentiment-grid">
+          <div class="subpanel">
+            <div class="subpanel-head">连板梯队 (limit_ladder)</div>
+            <div class="table-wrap" id="tbl-limit-ladder"></div>
+          </div>
+          <div class="subpanel">
+            <div class="subpanel-head">炸板明细 (limit_broken)</div>
+            <div class="table-wrap" id="tbl-limit-broken"></div>
+          </div>
+          <div class="subpanel">
+            <div class="subpanel-head">核心题材 (theme_sector)</div>
+            <div class="table-wrap" id="tbl-theme-sector"></div>
+          </div>
+          <div class="subpanel">
+            <div class="subpanel-head">龙虎榜 (lhb_detail)</div>
+            <div class="table-wrap" id="tbl-lhb-detail"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 4: 受限公式指标实验室 (M8) ==================== -->
+    <section class="view-panel" id="view-dsl-lab">
+      <div class="split-2-layout">
+        <section class="panel form-stack">
+          <div class="panel-head row-between">
+            <strong>受限安全公式 DSL 编辑器（零 eval / 零 exec）</strong>
+            <div class="row-gap">
+              <button class="btn btn-xs" data-dsl-sample="ema_cross">均线金叉模板</button>
+              <button class="btn btn-xs" data-dsl-sample="boll_break">布林突破模板</button>
+            </div>
+          </div>
+          <div class="form-row-3">
+            <label class="field">
+              <span>指标名称</span>
+              <input type="text" id="dsl-name" class="input" value="ema_cross_signal" />
+            </label>
+            <label class="field">
+              <span>测试标的</span>
+              <input type="text" id="dsl-symbol" class="input mono" value="000001.SZ" />
+            </label>
+            <label class="field">
+              <span>测试周期</span>
+              <input type="text" id="dsl-tf" class="input mono" value="1D" />
+            </label>
+          </div>
+          <textarea id="dsl-formula" class="textarea mono code-editor" rows="9">FAST := EMA(C, 10);
+SLOW := EMA(C, 20);
+PLOT(FAST, "EMA10", color="#f59e0b", pane="main");
+PLOT(SLOW, "EMA20", color="#2962ff", pane="main");
+BUY_COND := CROSS(FAST, SLOW) AND TRF > 1.0;
+SIGNAL(BUY_COND, "BUY", label="金叉放量");</textarea>
+
+          <div class="form-row-3">
+            <label class="field">
+              <span>显示模式</span>
+              <select id="dsl-mode" class="select">
+                <option value="overlay">overlay (主图叠加)</option>
+                <option value="pane">pane (独立副图)</option>
+              </select>
+            </label>
+            <label class="field">
+              <span>收线警报周期</span>
+              <select id="dsl-alert-tf" class="select mono">
+                <option value="5m">5m</option>
+                <option value="8m">8m</option>
+                <option value="15m">15m</option>
+                <option value="30m">30m</option>
+                <option value="60m">60m</option>
+                <option value="1D" selected>1D</option>
+              </select>
+            </label>
+            <label class="field field-check">
+              <span>开启盘中收线警报</span>
+              <input type="checkbox" id="dsl-alert-enabled" />
+            </label>
+          </div>
+
+          <div class="btn-row">
+            <button class="btn btn-primary" id="btn-dsl-run">运行并绘图</button>
+            <button class="btn" id="btn-dsl-save">保存至指标库</button>
+          </div>
+
+          <div class="section-divider">AI 转译 Pine / 通达信公式 → bigb DSL</div>
+          <textarea id="dsl-translate-src" class="textarea mono" rows="3" placeholder="粘贴 Pine Script 或通达信公式源码..."></textarea>
+          <button class="btn btn-sm" id="btn-dsl-translate">AI 转译并语法校验</button>
+
+          <div class="section-divider">已保存自定义指标</div>
+          <div class="mini-list" id="dsl-saved-list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head row-between">
+            <strong>DSL 实时验证图表与信号输出</strong>
+            <span class="muted small mono" id="dsl-run-meta">--</span>
+          </div>
+          <div class="dsl-chart-wrap">
+            <div class="chart-main" id="dsl-chart-main"></div>
+            <div class="chart-subpanes" id="dsl-chart-subpanes"></div>
+          </div>
+          <div class="table-wrap" id="dsl-signals-table"></div>
+        </section>
+      </div>
+    </section>
+
+    <!-- ==================== VIEW 5: 系统状态、微信/同花顺与导入导出 ==================== -->
+    <section class="view-panel" id="view-system">
+      <div class="system-grid">
+        <div class="panel">
+          <div class="panel-head row-between">
+            <strong>行情湖新鲜度与批处理心跳</strong>
+            <button class="btn btn-xs btn-primary" id="btn-sys-refresh">刷新</button>
+          </div>
+          <div class="table-wrap" id="sys-lake-table"></div>
+        </div>
+
+        <div class="panel">
+          <div class="panel-head"><strong>已加载插件与动态 LLM 模型</strong></div>
+          <div class="mini-list" id="sys-plugins-list"></div>
+          <div class="section-divider">LLM 双槽位可用模型</div>
+          <div class="mini-list" id="sys-models-list"></div>
+        </div>
+
+        <div class="panel form-stack">
+          <div class="panel-head"><strong>微信 ClawBot iLink 通道</strong></div>
+          <div class="kv-box" id="sys-wechat-status">未检查</div>
+          <div class="btn-row">
+            <button class="btn btn-sm btn-primary" id="btn-wx-qrcode">获取绑定二维码</button>
+            <button class="btn btn-sm" id="btn-wx-poll">轮询绑定状态</button>
+          </div>
+          <div class="qr-box hidden" id="wx-qr-display"></div>
+
+          <div class="section-divider">同花顺云端自选单向同步 (软停用保护)</div>
+          <div class="kv-box" id="sys-ths-status">未检查</div>
+          <input type="password" id="ths-cookie-input" class="input" placeholder="粘贴同花顺 Cookie (Fernet 加密保存)" />
+          <div class="btn-row">
+            <button class="btn btn-sm" id="btn-ths-save-cookie">保存加密 Cookie</button>
+            <button class="btn btn-sm btn-primary" id="btn-ths-sync-now">立即同步</button>
+          </div>
+        </div>
+
+        <div class="panel form-stack">
+          <div class="panel-head row-between">
+            <strong>自选股批量导出 &amp; Diff 预览导入</strong>
+            <button class="btn btn-xs" id="btn-watch-export-now">导出 manual_watch.json</button>
+          </div>
+          <textarea id="watch-import-json" class="textarea mono" rows="6" placeholder='[{"code":"000001.SZ","stop_loss_price":9.5,"user_note":"测试"}]'></textarea>
+          <div class="btn-row">
+            <button class="btn btn-sm btn-primary" id="btn-watch-import-preview">Diff 预览（不写库）</button>
+            <button class="btn btn-sm" id="btn-watch-import-apply" disabled>确认写入</button>
+          </div>
+          <div class="table-wrap" id="watch-import-diff-out"></div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="terminal-footer">
+    <span>bigb_stock Local Quantitative Terminal · LAN-First Architecture</span>
+    <span>
+      Charting powered by
+      <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">
+        TradingView Lightweight Charts™
+      </a>
+      (Apache License 2.0)
+    </span>
+  </footer>
+
+  <!-- Login Modal -->
+  <div class="modal-backdrop hidden" id="auth-modal">
+    <div class="modal-card">
+      <h3>登录 bigb_stock 终端</h3>
+      <p class="muted small">Bearer JWT / HttpOnly Cookie 双通道鉴权，默认仅允许局域网与 Docker 内网访问。</p>
+      <form id="login-form" class="form-stack">
+        <label class="field">
+          <span>访问密码 (BIGB_API_AUTH_PASSWORD)</span>
+          <input type="password" id="login-password" class="input" required autocomplete="current-password" />
+        </label>
+        <label class="field">
+          <span>设备标签</span>
+          <input type="text" id="login-device" class="input" value="web-terminal" />
+        </label>
+        <div class="error-text hidden" id="login-error"></div>
+        <button type="submit" class="btn btn-primary">登录</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- TradingView Style Indicator Settings Modal -->
+  <div class="modal-backdrop hidden" id="ind-style-modal">
+    <div class="modal-card ind-modal-card">
+      <div class="modal-head">
+        <h3 id="ind-modal-title">指标设置</h3>
+        <button type="button" class="btn btn-xs" id="ind-modal-close">✕</button>
+      </div>
+      <form id="ind-style-form" class="form-stack">
+        <label class="field">
+          <span id="ind-modal-param-label">参数</span>
+          <input type="text" id="ind-modal-params" class="input mono" required />
+        </label>
+        <div class="form-row-2">
+          <label class="field">
+            <span>线型样式</span>
+            <select id="ind-modal-linestyle" class="select">
+              <option value="solid">实线 (Solid)</option>
+              <option value="dashed">虚线 (Dashed)</option>
+              <option value="dotted">点线 (Dotted)</option>
+            </select>
+          </label>
+          <label class="field">
+            <span>线条粗细</span>
+            <select id="ind-modal-linewidth" class="select">
+              <option value="1">细 (1px)</option>
+              <option value="2">标准 (2px)</option>
+              <option value="3">较粗 (3px)</option>
+              <option value="4">特粗 (4px)</option>
+            </select>
+          </label>
+        </div>
+        <label class="field field-check">
+          <span>在图表上显示该指标（取消勾选即隐藏）</span>
+          <input type="checkbox" id="ind-modal-visible" checked />
+        </label>
+        <div class="field">
+          <span>线条颜色（多周期均线 / MACD 可逐条配色）</span>
+          <div class="ind-color-grid" id="ind-modal-colors"></div>
+        </div>
+        <div class="btn-row">
+          <button type="button" class="btn flex-1" id="ind-modal-cancel">取消</button>
+          <button type="submit" class="btn btn-primary flex-1">应用样式</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Expanded AI Review / Wind Intel Reader Modal -->
+  <div class="modal-backdrop hidden" id="review-expand-modal" role="dialog" aria-modal="true" aria-labelledby="review-modal-title">
+    <div class="modal-card modal-card-wide">
+      <div class="modal-wide-head">
+        <div class="row-gap">
+          <strong id="review-modal-title">AI 复盘报告</strong>
+          <span class="badge badge-accent mono" id="review-modal-sub"></span>
+        </div>
+        <div class="row-gap">
+          <button type="button" class="btn btn-xs" id="btn-review-modal-copy">复制原文</button>
+          <button type="button" class="btn btn-xs" id="btn-review-modal-close">关闭</button>
+        </div>
+      </div>
+      <div class="modal-wide-body" id="review-modal-body"></div>
+    </div>
+  </div>
+
+  <div class="toast hidden" id="toast"></div>
+
+  <script type="module" src="/assets/js/app.js"></script>
+</body>
+</html>

@@ -1,0 +1,76 @@
+[project]
+name = "bigb-stock"
+version = "0.1.0"
+description = "Personal multi-source A-share quantitative data lake, causal screening, AI review, and intraday monitoring platform."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "httpx>=0.27.0",
+    "click>=8.1.0",
+    "loguru>=0.7.0",
+]
+
+[project.optional-dependencies]
+monitor = [
+    "pytdx>=1.72",
+]
+batch = [
+    "duckdb>=1.1.0",
+    "polars>=1.9.0",
+    "pyarrow>=17.0.0",
+    "pydantic>=2.9.0",
+    "tushare>=1.4.0",
+    "baostock>=0.8.9",
+    "mplfinance>=0.12.10b0",
+    "matplotlib>=3.9.0",
+    "google-genai>=0.8.0",
+    "pytdx>=1.72",
+]
+api = [
+    "fastapi>=0.115.0",
+    "uvicorn[standard]>=0.32.0",
+    "psycopg[binary]>=3.2.0",
+    "pyjwt>=2.9.0",
+    "cryptography>=43.0.0",
+    "openai>=1.50.0",
+]
+ml = [
+    "lightgbm>=4.5.0",
+    "scikit-learn>=1.5.0",
+    "numpy>=1.26.0",
+]
+mcp = [
+    "mcp>=1.1.0",
+]
+dev = [
+    "pytest>=8.0.0",
+    "pytest-mock>=3.14.0",
+    "ruff>=0.7.0",
+    "pre-commit>=4.0.0",
+]
+
+[project.scripts]
+bigb = "bigb_stock.cli:cli"
+
+[project.entry-points."bigb_stock.plugins"]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/bigb_stock"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]
+ignore = ["E501"]

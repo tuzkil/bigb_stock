@@ -1,0 +1,41 @@
+# 4 stock archetype templates for AI review and deterministic numeric guardrails
+
+[archetypes.large_cap_trend]
+label = "大盘趋势权重"
+description = "流通市值 >= 300 亿或波动较低的稳健趋势股"
+default_stop_cap_pct = 8.0
+atr_stop_multiplier = 1.6
+pullback_zone_atr_mult = 0.5
+breakout_buffer_pct = 0.5
+open_min_pct = -2.0
+open_max_pct = 3.5
+
+[archetypes.mid_small_elastic]
+label = "中小盘弹性"
+description = "流通市值 20 亿 ~ 150 亿、常规弹性标的"
+default_stop_cap_pct = 10.0
+atr_stop_multiplier = 2.0
+pullback_zone_atr_mult = 0.7
+breakout_buffer_pct = 0.8
+open_min_pct = -3.0
+open_max_pct = 5.0
+
+[archetypes.range_oscillator]
+label = "宽幅箱体震荡"
+description = "长期在 250 日中低位箱体震荡、临近供需区边界"
+default_stop_cap_pct = 9.0
+atr_stop_multiplier = 1.8
+pullback_zone_atr_mult = 0.6
+breakout_buffer_pct = 0.5
+open_min_pct = -2.5
+open_max_pct = 4.0
+
+[archetypes.high_beta_theme]
+label = "高波动强势题材"
+description = "高换手、高 ATR 或近期出现过连板的高弹性标的"
+default_stop_cap_pct = 12.0
+atr_stop_multiplier = 2.2
+pullback_zone_atr_mult = 0.8
+breakout_buffer_pct = 1.0
+open_min_pct = -3.5
+open_max_pct = 6.0

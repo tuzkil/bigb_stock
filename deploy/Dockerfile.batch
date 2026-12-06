@@ -1,0 +1,47 @@
+# bigb_stock post-market batch container (amd64, Python 3.12 Debian trixie, DuckDB/Polars/LightGBM/mplfinance + supercronic + pg_dump>=16)
+FROM --platform=linux/amd64 python:3.12-slim-trixie
+
+ARG TARGETARCH=amd64
+ARG SUPERCRONIC_VERSION=v0.2.33
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL="https://pypi.org/simple"
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TZ=Asia/Shanghai \
+    BIGB_HOME=/bigb \
+    POLARS_MAX_THREADS=3 \
+    BIGB_DUCKDB_MEMORY_LIMIT=1.5GB \
+    BIGB_DUCKDB_THREADS=2 \
+    PATH="/app/.venv/bin:${PATH}"
+
+RUN if [ -n "${APT_MIRROR}" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    tzdata \
+    fonts-noto-cjk \
+    postgresql-client \
+    util-linux \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && pg_dump --version | grep -qE ' (1[6-9]|[2-9][0-9])\.' \
+    && SUPERCRONIC_URL="https://github.com/aptible/supercronic/releases/download/${SUPERCRONIC_VERSION}/supercronic-linux-${TARGETARCH}" \
+    && curl -fsSL --retry 3 --connect-timeout 20 "${SUPERCRONIC_URL}" -o /usr/local/bin/supercronic \
+    && chmod +x /usr/local/bin/supercronic
+
+WORKDIR /app
+RUN pip install --no-cache-dir -i "${PIP_INDEX_URL}" uv
+
+COPY pyproject.toml uv.lock README.md ./
+COPY src ./src
+COPY config/stock_archetypes.toml ./config/stock_archetypes.toml
+COPY scripts/backup_pg.sh ./scripts/backup_pg.sh
+COPY deploy/crontab.batch /etc/crontab.batch
+
+RUN UV_DEFAULT_INDEX="${PIP_INDEX_URL}" uv sync --frozen --no-dev --extra batch --extra ml \
+    && chmod +x /app/scripts/backup_pg.sh
+
+CMD ["/usr/local/bin/supercronic", "/etc/crontab.batch"]

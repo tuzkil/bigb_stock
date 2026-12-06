@@ -1,0 +1,49 @@
+# Secrets and environment files (keep *.env.example templates only)
+secrets.env
+*.env
+.env
+.env.*
+!*.env.example
+!config/*.env.example
+
+# Runtime config overrides (real configs live under $BIGB_HOME/config)
+config/settings.toml
+config/sources.toml
+config/mcp_servers.toml
+
+# Data lake, databases, backups, workspace, logs
+data/
+db/
+pgdata/
+workspace/
+artifacts/
+logs/
+*.parquet
+*.duckdb
+*.duckdb.wal
+*.dump
+*.sqlite
+*.sqlite3
+
+# Python & tooling
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+*$py.class
+*.egg-info/
+.eggs/
+dist/
+build/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# OS & editor artifacts
+.DS_Store
+.idea/
+.vscode/
+*.swp
+*.swo

@@ -1,0 +1,15 @@
+# Docker build context exclusions (keeps NAS builds fast & clean)
+.git/
+.gitignore
+.venv/
+.pytest_cache/
+.ruff_cache/
+.pre-commit-config.yaml
+**/__pycache__/
+**/*.py[cod]
+**/*.egg-info/
+tests/
+docs/
+deploy/.env
+*.env
+.DS_Store

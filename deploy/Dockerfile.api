@@ -1,0 +1,41 @@
+# bigb_stock FastAPI service container (amd64, Python 3.12, read-only data/db isolation)
+# Code & venv live under /opt/bigb so /app serves as clean BIGB_HOME mount root.
+FROM --platform=linux/amd64 python:3.12-slim-trixie
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TZ=Asia/Shanghai \
+    BIGB_HOME=/app \
+    BIGB_DUCKDB_MEMORY_LIMIT=512MB \
+    BIGB_DUCKDB_THREADS=2 \
+    BIGB_WEB_HOST=0.0.0.0 \
+    BIGB_WEB_PORT=18930 \
+    BIGB_WEB_DIR=/opt/bigb/web \
+    PATH="/opt/bigb/.venv/bin:${PATH}"
+
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL="https://pypi.org/simple"
+
+RUN if [ -n "${APT_MIRROR}" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    curl \
+    ca-certificates \
+    tzdata \
+    fonts-noto-cjk \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /opt/bigb
+RUN pip install --no-cache-dir -i "${PIP_INDEX_URL}" uv
+
+COPY pyproject.toml uv.lock README.md ./
+COPY src ./src
+COPY web ./web
+COPY config/stock_archetypes.toml ./config/stock_archetypes.toml
+
+RUN UV_DEFAULT_INDEX="${PIP_INDEX_URL}" uv sync --frozen --no-dev --extra batch --extra api
+
+EXPOSE 18930
+
+CMD ["bigb", "api", "start"]

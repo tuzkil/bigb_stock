@@ -1,0 +1,30 @@
+# bigb_stock lightweight intraday monitor container (amd64, Python 3.12, ~65MB idle RSS)
+# Includes pytdx for Eastmoney -> TDX failover; ZERO DuckDB / Polars / PyArrow / LightGBM / Tushare / LLM deps.
+FROM --platform=linux/amd64 python:3.12-slim-trixie
+
+ENV PYTHONDONTWRITEBYTECODE=1 \
+    PYTHONUNBUFFERED=1 \
+    TZ=Asia/Shanghai \
+    BIGB_HOME=/bigb \
+    PATH="/app/.venv/bin:${PATH}"
+
+ARG APT_MIRROR=""
+ARG PIP_INDEX_URL="https://pypi.org/simple"
+
+RUN if [ -n "${APT_MIRROR}" ] && [ -f /etc/apt/sources.list.d/debian.sources ]; then \
+        sed -i "s|deb.debian.org|${APT_MIRROR}|g" /etc/apt/sources.list.d/debian.sources; \
+    fi \
+    && apt-get update && apt-get install -y --no-install-recommends \
+    ca-certificates \
+    tzdata \
+    && rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+RUN pip install --no-cache-dir -i "${PIP_INDEX_URL}" uv
+
+COPY pyproject.toml uv.lock README.md ./
+COPY src ./src
+
+RUN UV_DEFAULT_INDEX="${PIP_INDEX_URL}" uv sync --frozen --no-dev --extra monitor
+
+CMD ["bigb", "monitor", "start"]

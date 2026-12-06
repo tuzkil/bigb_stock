@@ -1,0 +1,34 @@
+# Declarative read-only external intelligence MCP configuration template (ZERO secrets!)
+# Sensitive tokens (e.g. BIGB_WIND_MCP_TOKEN) are injected automatically from $BIGB_HOME/config/secrets.env.
+# Read-only intelligence MUST NEVER be written to data/raw/ or mixed into historical backtests.
+#
+# Copy to $BIGB_HOME/config/mcp_servers.toml and set enabled = true on the server(s) you want to activate.
+# After enabling, run `bigb wind ping` to verify handshake and discover available Wind MCP tools.
+
+# 方案 1（推荐）：Wind AliceMarket 统一工具网关（覆盖公告、财务、风险事件、新闻等 150+ 工具）
+[[servers]]
+name = "wind_alice"
+transport = "streamable_http"
+url = "https://mcp.wind.com.cn/vserver_wind_tools/mcp/"
+token_env = "BIGB_WIND_MCP_TOKEN"
+timeout_sec = 20.0
+enabled = false
+
+# 方案 2（可选分域细粒度接入，可按需取消注释并开启）：
+# [[servers]]
+# name = "wind_financial_docs"
+# transport = "streamable_http"
+# url = "https://mcp.wind.com.cn/vserver_financial_docs/mcp/"
+# token_env = "BIGB_WIND_MCP_TOKEN"
+# timeout_sec = 20.0
+# tools = ["get_company_announcements"]
+# enabled = false
+#
+# [[servers]]
+# name = "wind_stock_data"
+# transport = "streamable_http"
+# url = "https://mcp.wind.com.cn/vserver_stock_data/mcp/"
+# token_env = "BIGB_WIND_MCP_TOKEN"
+# timeout_sec = 20.0
+# tools = ["get_stock_events", "get_risk_metrics"]
+# enabled = false

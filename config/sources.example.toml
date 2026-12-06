@@ -1,0 +1,40 @@
+# Multi-source batch & realtime routing configuration template (ZERO secrets!)
+# Core invariant: daily_kline and adj_factor MUST always share the same primary source (tushare).
+
+# Dual-line Tushare tier switch: "pro" | "free" (override via BIGB_TUSHARE_TIER)
+tushare_tier = "pro"
+
+[batch_routing]
+trade_cal = "tushare"
+stock_basic = "tushare"
+daily_kline = "tushare"
+adj_factor = "tushare"
+daily_basic = "tushare"
+sw_index = "tushare"
+index_daily = "tushare"
+stk_limit = "tushare"
+moneyflow = "tushare"
+moneyflow_em = "eastmoney"
+
+# Free historical ST flags & intraday bars
+hist_st_flags = "baostock"
+intraday_bar = "tdx"
+
+# Local L2 archive slicing (optional)
+l2_archive = "l2_local"
+l2_archive_dir = "data/l2_archives"
+
+[realtime_routing]
+primary = "eastmoney"
+fallback = "tdx"
+poll_interval_sec = 3.0
+
+[plugins.shortline_feed]
+enabled = true
+datasets = ["market_sentiment", "limit_ladder", "limit_broken", "theme_sector", "lhb_detail"]
+timeout_sec = 15
+max_retries = 3
+
+[choice]
+enabled = false
+auto_logout = true

@@ -1,0 +1,151 @@
+# bigb_stock fnOS NAS 4-container deployment stack (i3-8100 4C4T / 8GB RAM / 1TB local volume)
+# Storage invariant: BIGB_HOME MUST live on a local NAS disk volume (NEVER SMB/NFS for pgdata/ or db/).
+# Isolation invariant: bigb-api mounts data/ and db/ strictly read-only (:ro).
+# Security invariant: All secrets live exclusively in ${BIGB_HOME}/config/secrets.env (chmod 600).
+
+services:
+  bigb-pg:
+    image: postgres:16-alpine
+    container_name: bigb-pg
+    platform: linux/amd64
+    restart: unless-stopped
+    mem_limit: 512m
+    cpus: 1.0
+    entrypoint:
+      - /bin/sh
+      - -c
+      - 'export POSTGRES_PASSWORD="$${BIGB_PG_PASSWORD:?BIGB_PG_PASSWORD must be set in secrets.env}" POSTGRES_USER="$${BIGB_PG_USER:-bigb}" POSTGRES_DB="$${BIGB_PG_DB:-bigb_stock}"; exec docker-entrypoint.sh "$$@"'
+      - --
+    command:
+      - postgres
+      - -c
+      - shared_buffers=128MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - max_connections=30
+    env_file:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/config/secrets.env
+    environment:
+      TZ: Asia/Shanghai
+    ports:
+      # Bind to localhost by default; set BIGB_PG_BIND_IP=<NAS_LAN_IP> for LAN DataGrip access,
+      # and BIGB_PG_HOST_PORT=15432 if host port 5432 is already used by NAS system PostgreSQL.
+      - "${BIGB_PG_BIND_IP:-127.0.0.1}:${BIGB_PG_HOST_PORT:-5432}:5432"
+    volumes:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - 'pg_isready -U "$${BIGB_PG_USER:-bigb}" -d "$${BIGB_PG_DB:-bigb_stock}"'
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 15s
+
+  bigb-monitor:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.monitor
+      args:
+        APT_MIRROR: ${BIGB_APT_MIRROR:-}
+        PIP_INDEX_URL: ${BIGB_PIP_INDEX_URL:-https://pypi.org/simple}
+    image: bigb-stock-monitor:m1
+    container_name: bigb-monitor
+    platform: linux/amd64
+    restart: unless-stopped
+    mem_limit: 192m
+    cpus: 0.5
+    env_file:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/config/secrets.env
+    environment:
+      TZ: Asia/Shanghai
+      BIGB_HOME: /bigb
+    volumes:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/config:/bigb/config:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/workspace:/bigb/workspace
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/logs:/bigb/logs
+
+  bigb-batch:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.batch
+      args:
+        APT_MIRROR: ${BIGB_APT_MIRROR:-}
+        PIP_INDEX_URL: ${BIGB_PIP_INDEX_URL:-https://pypi.org/simple}
+    image: bigb-stock-batch:m1
+    container_name: bigb-batch
+    platform: linux/amd64
+    restart: unless-stopped
+    command: ["/usr/local/bin/supercronic", "/etc/crontab.batch"]
+    mem_limit: 3g
+    cpus: 3.0
+    depends_on:
+      bigb-pg:
+        condition: service_healthy
+    env_file:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/config/secrets.env
+    environment:
+      TZ: Asia/Shanghai
+      BIGB_HOME: /bigb
+      POLARS_MAX_THREADS: "3"
+      BIGB_DUCKDB_MEMORY_LIMIT: 1.5GB
+      BIGB_DUCKDB_THREADS: "2"
+      PGHOST: bigb-pg
+      PGPORT: "5432"
+    volumes:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/config:/bigb/config:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/data:/bigb/data
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/db:/bigb/db
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/plugins:/bigb/plugins:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/skills:/bigb/skills:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/workspace:/bigb/workspace
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/artifacts:/bigb/artifacts
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/logs:/bigb/logs
+
+  bigb-api:
+    build:
+      context: ..
+      dockerfile: deploy/Dockerfile.api
+      args:
+        APT_MIRROR: ${BIGB_APT_MIRROR:-}
+        PIP_INDEX_URL: ${BIGB_PIP_INDEX_URL:-https://pypi.org/simple}
+    image: bigb-stock-api:m2
+    container_name: bigb-api
+    platform: linux/amd64
+    restart: unless-stopped
+    mem_limit: 1g
+    cpus: 2.0
+    depends_on:
+      bigb-pg:
+        condition: service_healthy
+    env_file:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/config/secrets.env
+    environment:
+      TZ: Asia/Shanghai
+      BIGB_HOME: /app
+      BIGB_DUCKDB_MEMORY_LIMIT: 512MB
+      BIGB_DUCKDB_THREADS: "2"
+      BIGB_WEB_HOST: 0.0.0.0
+      BIGB_WEB_PORT: "18930"
+      BIGB_WEB_DIR: /opt/bigb/web
+      PGHOST: bigb-pg
+      PGPORT: "5432"
+    ports:
+      # Bind to localhost by default; set BIGB_API_BIND_IP=<NAS_LAN_IP> for LAN access.
+      - "${BIGB_API_BIND_IP:-127.0.0.1}:18930:18930"
+    volumes:
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/config:/app/config:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/data:/app/data:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/db:/app/db:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/plugins:/app/plugins:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/skills:/app/skills:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/artifacts:/app/artifacts:ro
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/workspace:/app/workspace
+      - ${BIGB_HOME:?BIGB_HOME must be set in deploy/.env}/logs:/app/logs
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:18930/api/v1/health || exit 1"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

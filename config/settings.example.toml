@@ -1,0 +1,80 @@
+# bigb_stock functional configuration template (ZERO secrets!)
+# Real deployment file lives at $BIGB_HOME/config/settings.toml.
+# All sensitive credentials live exclusively in $BIGB_HOME/config/secrets.env (chmod 600).
+
+[paths]
+# Relative paths resolve against BIGB_HOME (default: ~/bigb_stock)
+data_dir = "data"
+raw_dir = "data/raw"
+db_path = "db/catalog.duckdb"
+workspace_dir = "workspace"
+artifacts_dir = "artifacts"
+log_dir = "logs"
+plugins_dir = "plugins"
+skills_dir = "skills"
+
+[tushare]
+# Token is injected via BIGB_TUSHARE_TOKEN in secrets.env / environment
+request_interval_sec = 0.22
+max_retries = 3
+
+[feishu]
+enabled = false
+receive_id_type = "open_id" # open_id / chat_id / user_id
+
+[bark]
+enabled = false
+server_url = "https://api.day.app"
+group = "bigb_stock"
+sound = "alarm"
+critical_level = "critical" # critical / timeSensitive / active
+
+[gemini]
+enabled = false
+model = "gemini-3.5-flash-lite"
+thinking_level = "" # optional: minimal / low / medium / high
+proxy_url = "" # optional isolated proxy, e.g. http://127.0.0.1:7890
+base_url = ""
+timeout_sec = 60.0
+
+[openai]
+enabled = false
+model = "gpt-4o-mini"
+base_url = ""
+timeout_sec = 60.0
+
+[web]
+host = "0.0.0.0"
+port = 18930
+web_public_enabled = false
+# 仅在前方部署了受控反代（如 Nginx/Caddy/飞牛反代）时填写反代 IP 或 CIDR；默认空表示绝不信任 X-Forwarded-For
+trusted_proxies = []
+
+[nuc_bridge]
+enabled = false
+host = "192.168.1.50"
+port = 18900
+heartbeat_timeout_sec = 15.0
+
+[tradingview]
+watchlist_enabled = true
+webhook_enabled = false
+webhook_port = 18910
+
+[strategy]
+default_backfill_start = "2022-01-01"
+max_daily_picks = 5
+min_daily_picks = 0
+max_limit_up_streak = 3
+weak_market_breadth_floor = 0.35
+weak_market_index_ma_days = 20
+allow_zero_picks_on_weak_market = true
+
+[monitor]
+poll_interval_sec = 3.0
+watch_reload_interval_sec = 30.0
+alert_cooldown_sec = 300.0
+auction_open_min_pct = -3.0
+auction_open_max_pct = 5.0
+min_intraday_vol_ratio = 1.2
+require_above_vwap = true

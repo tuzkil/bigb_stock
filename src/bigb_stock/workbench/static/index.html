@@ -1,0 +1,2082 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>bigb_stock 交互式 K 线后视镜工作台</title>
+  <script src="/static/lightweight-charts.standalone.production.js"></script>
+  <style>
+    :root {
+      --bg: #0b0e14;
+      --panel: #131722;
+      --panel-2: #1e222d;
+      --border: #2a2e39;
+      --text: #d1d4dc;
+      --muted: #787b86;
+      --up: #ef5350;
+      --down: #26a69a;
+      --accent: #2962ff;
+      --warn: #f59e0b;
+      --good: #26a69a;
+      --bad: #ef5350;
+    }
+    * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      font-size: 13px;
+      line-height: 1.4;
+    }
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 30;
+      background: rgba(19, 23, 34, 0.96);
+      backdrop-filter: blur(8px);
+      border-bottom: 1px solid var(--border);
+      padding: 8px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+    }
+    .topbar-row {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .brand {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+      font-size: 15px;
+    }
+    .progress-pill {
+      font-size: 12px;
+      font-weight: 500;
+      color: var(--muted);
+      background: var(--panel);
+      border: 1px solid var(--border);
+      padding: 3px 9px;
+      border-radius: 999px;
+    }
+    .filters-scroll {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 6px;
+    }
+    .pill-group {
+      display: inline-flex;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 2px;
+      gap: 2px;
+      flex-wrap: wrap;
+    }
+    .pill-btn {
+      border: none;
+      background: transparent;
+      color: var(--muted);
+      padding: 5px 9px;
+      border-radius: 6px;
+      cursor: pointer;
+      font-size: 12px;
+      white-space: nowrap;
+      transition: all 0.12s ease;
+    }
+    .pill-btn:hover { color: var(--text); }
+    .pill-btn.active {
+      background: #2962ff;
+      color: #fff;
+      font-weight: 600;
+    }
+    .action-btn {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 6px 10px;
+      border-radius: 8px;
+      cursor: pointer;
+      font-size: 12px;
+      font-weight: 600;
+      white-space: nowrap;
+    }
+    .action-btn:hover { border-color: var(--accent); }
+    .action-btn.active-toggle {
+      background: #475569;
+      border-color: #94a3b8;
+      color: #fff;
+    }
+    .action-btn.primary {
+      background: linear-gradient(135deg, #2563eb, #0ea5e9);
+      border-color: transparent;
+      color: #fff;
+    }
+    .action-btn.gold {
+      background: linear-gradient(135deg, #d97706, #ea580c);
+      border-color: transparent;
+      color: #fff;
+    }
+    .action-btn.sell-here-btn {
+      background: linear-gradient(135deg, #e11d48, #ea580c);
+      border-color: transparent;
+      color: #fff;
+      box-shadow: 0 2px 10px rgba(225, 29, 72, 0.35);
+    }
+    .action-btn.buy-btn {
+      background: #065f46;
+      border-color: #10b981;
+      color: #fff;
+    }
+    .action-btn.sell-btn {
+      background: #881337;
+      border-color: #f43f5e;
+      color: #fff;
+    }
+    .action-btn.skip-btn {
+      background: #1e293b;
+      border-color: #64748b;
+      color: #cbd5e1;
+    }
+
+    .main-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) 370px;
+      gap: 10px;
+      padding: 10px 12px 76px;
+      max-width: 1580px;
+      margin: 0 auto;
+    }
+    @media (max-width: 980px) {
+      .main-grid { grid-template-columns: 1fr; padding: 8px 8px 80px; }
+    }
+
+    .chart-card {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .chart-header {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .stock-title {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      font-size: 16px;
+      font-weight: 700;
+    }
+    .badge {
+      padding: 2px 8px;
+      border-radius: 6px;
+      font-size: 11px;
+      font-weight: 700;
+    }
+    .badge-a2 { background: rgba(56, 189, 248, 0.18); color: #38bdf8; border: 1px solid rgba(56, 189, 248, 0.35); }
+    .badge-b2 { background: rgba(168, 85, 247, 0.18); color: #c084fc; border: 1px solid rgba(168, 85, 247, 0.35); }
+    .badge-win { background: rgba(239, 68, 68, 0.18); color: #f87171; border: 1px solid rgba(239, 68, 68, 0.35); }
+    .badge-fail { background: rgba(34, 197, 94, 0.18); color: #4ade80; border: 1px solid rgba(34, 197, 94, 0.35); }
+    .badge-neu { background: rgba(148, 163, 184, 0.18); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3); }
+    .badge-bigwin {
+      background: linear-gradient(135deg, rgba(239, 68, 68, 0.3), rgba(245, 158, 11, 0.3));
+      color: #fde047;
+      border: 1px solid rgba(245, 158, 11, 0.6);
+    }
+
+    .click-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 10px;
+    }
+    .click-hint {
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--accent);
+    }
+
+    .blind-pos-strip {
+      display: none;
+      align-items: center;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 8px;
+      background: rgba(16, 185, 129, 0.12);
+      border: 1px solid rgba(16, 185, 129, 0.45);
+      border-radius: 8px;
+      padding: 6px 10px;
+      font-size: 12px;
+      font-weight: 600;
+    }
+    .blind-pos-strip.open { display: flex; }
+
+    .indicator-bar {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      background: #10141e;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 9px;
+    }
+    .ind-chips {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+    .ind-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      padding: 3px 7px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      user-select: none;
+    }
+    .ind-chip.off {
+      opacity: 0.42;
+      text-decoration: line-through;
+    }
+    .ind-dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 50%;
+      display: inline-block;
+    }
+    .ind-del {
+      margin-left: 2px;
+      color: var(--muted);
+      font-weight: 700;
+      padding: 0 2px;
+    }
+    .ind-del:hover { color: #f43f5e; }
+    .ind-adder {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 4px;
+    }
+    .ind-input {
+      width: 56px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      color: var(--text);
+      border-radius: 6px;
+      padding: 4px 6px;
+      font-size: 12px;
+      text-align: center;
+    }
+    .mini-btn {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--muted);
+      padding: 3px 7px;
+      border-radius: 6px;
+      font-size: 11px;
+      cursor: pointer;
+    }
+    .mini-btn:hover { color: var(--text); border-color: var(--accent); }
+
+    .chart-wrap {
+      position: relative;
+      width: 100%;
+      height: 500px;
+      background: #131722;
+      border-radius: 8px;
+      overflow: hidden;
+      border: 1px solid #2a2e39;
+    }
+    .chart-attribution {
+      font-size: 11px;
+      color: var(--muted);
+      text-align: right;
+    }
+    .chart-attribution a { color: #60a5fa; text-decoration: none; }
+    .chart-attribution a:hover { text-decoration: underline; }
+    @media (max-width: 980px) {
+      .chart-wrap { height: 370px; }
+    }
+    #kline-container { width: 100%; height: 100%; }
+    .ohlc-hud {
+      position: absolute;
+      top: 8px;
+      left: 10px;
+      right: 68px;
+      z-index: 10;
+      pointer-events: none;
+      font-size: 11px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      font-variant-numeric: tabular-nums;
+      background: rgba(11, 14, 20, 0.85);
+      padding: 4px 8px;
+      border-radius: 6px;
+      color: #d1d4dc;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 7px;
+    }
+
+    .blind-controls {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 5px;
+    }
+
+    .side-col {
+      display: flex;
+      flex-direction: column;
+      gap: 10px;
+    }
+    .box {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 11px 12px;
+      display: flex;
+      flex-direction: column;
+      gap: 8px;
+    }
+    .box-title {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--muted);
+      text-transform: uppercase;
+      letter-spacing: 0.4px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+    }
+    .outcome-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 6px;
+    }
+    .stat-tile {
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 6px 8px;
+    }
+    .stat-label { font-size: 11px; color: var(--muted); }
+    .stat-val { font-size: 15px; font-weight: 700; margin-top: 2px; font-variant-numeric: tabular-nums; }
+    .pos { color: var(--up); }
+    .neg { color: var(--down); }
+    .action-btn.adopted-active {
+      background: #059669;
+      border-color: #34d399;
+      color: #fff;
+      box-shadow: 0 0 0 2px rgba(52, 211, 153, 0.45);
+    }
+
+    .attitude-row {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 6px;
+    }
+    .att-btn {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 10px 6px;
+      border-radius: 9px;
+      cursor: pointer;
+      font-size: 13px;
+      font-weight: 700;
+      text-align: center;
+      transition: all 0.12s ease;
+    }
+    .att-btn.sel-good { background: #065f46; border-color: #10b981; color: #fff; box-shadow: 0 0 0 1px #10b981; }
+    .att-btn.sel-bad { background: #881337; border-color: #f43f5e; color: #fff; box-shadow: 0 0 0 1px #f43f5e; }
+    .att-btn.sel-unsure { background: #78350f; border-color: #f59e0b; color: #fff; box-shadow: 0 0 0 1px #f59e0b; }
+
+    .tags-wrap {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+    }
+    .tag-pill {
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: #cbd5e1;
+      padding: 6px 10px;
+      border-radius: 999px;
+      cursor: pointer;
+      font-size: 12px;
+      transition: all 0.1s ease;
+    }
+    .tag-pill.active {
+      background: #1d4ed8;
+      border-color: #60a5fa;
+      color: #fff;
+      font-weight: 600;
+    }
+
+    .feat-grid {
+      display: grid;
+      grid-template-columns: repeat(2, 1fr);
+      gap: 5px 8px;
+      font-size: 12px;
+    }
+    .feat-row {
+      display: flex;
+      justify-content: space-between;
+      border-bottom: 1px dashed #2a2e39;
+      padding: 3px 0;
+    }
+    .feat-name { color: var(--muted); }
+    .feat-num { font-weight: 600; font-family: ui-monospace, Menlo, monospace; font-variant-numeric: tabular-nums; }
+
+    textarea {
+      width: 100%;
+      min-height: 58px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      color: var(--text);
+      padding: 7px 9px;
+      font-family: inherit;
+      font-size: 12px;
+      resize: vertical;
+    }
+
+    .bottom-dock {
+      position: fixed;
+      bottom: 0;
+      left: 0;
+      right: 0;
+      z-index: 35;
+      background: rgba(19, 23, 34, 0.96);
+      backdrop-filter: blur(8px);
+      border-top: 1px solid var(--border);
+      padding: 8px 10px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      gap: 8px;
+    }
+    .dock-btn {
+      flex: 1;
+      max-width: 150px;
+      border: 1px solid var(--border);
+      background: var(--panel-2);
+      color: var(--text);
+      padding: 9px 10px;
+      border-radius: 9px;
+      font-size: 12px;
+      font-weight: 700;
+      cursor: pointer;
+      white-space: nowrap;
+    }
+    .dock-btn.primary { background: #2962ff; border-color: #2962ff; color: #fff; }
+    .dock-btn.skip { background: #1e222d; border-color: #4c525e; color: #d1d4dc; max-width: 115px; }
+    .dock-counter { font-size: 12px; color: var(--muted); min-width: 64px; text-align: center; font-variant-numeric: tabular-nums; }
+
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(2, 6, 23, 0.78);
+      z-index: 50;
+      display: none;
+      align-items: center;
+      justify-content: center;
+      padding: 12px;
+    }
+    .modal-backdrop.open { display: flex; }
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      width: 100%;
+      max-width: 880px;
+      max-height: 88vh;
+      overflow-y: auto;
+      padding: 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .modal-head {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 1px solid var(--border);
+      padding-bottom: 8px;
+    }
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 12px;
+    }
+    th, td {
+      border-bottom: 1px solid var(--border);
+      padding: 6px 8px;
+      text-align: left;
+    }
+    th { color: var(--muted); font-weight: 600; }
+    .rule-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      background: var(--panel-2);
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 8px 10px;
+    }
+    .toast {
+      position: fixed;
+      top: 64px;
+      right: 16px;
+      z-index: 60;
+      background: #1e222d;
+      border: 1px solid var(--accent);
+      color: #fff;
+      padding: 7px 12px;
+      border-radius: 8px;
+      font-size: 12px;
+      opacity: 0;
+      transition: opacity 0.2s;
+      pointer-events: none;
+    }
+    .toast.show { opacity: 1; }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-row">
+      <div class="brand">
+        <span id="brand-title">bigb_stock 后视镜审阅台</span>
+        <span class="badge badge-a2" id="strategy-badge">V2B · E2</span>
+        <span class="progress-pill" id="progress-pill">加载中...</span>
+      </div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+        <div class="pill-group" id="mode-group">
+          <button class="pill-btn" data-mode="blind">🙈 盲测遮罩</button>
+          <button class="pill-btn active" data-mode="hindsight">👀 后视镜全览</button>
+        </div>
+        <button class="action-btn" id="btn-mask-code">🔓 显示代码</button>
+        <button class="action-btn gold" id="btn-distill">📊 总结策略 &amp; 考2026黑箱</button>
+      </div>
+    </div>
+
+    <div class="filters-scroll">
+      <div class="pill-group" id="filter-engine">
+        <button class="pill-btn active" data-val="ALL">全部(A2+B2)</button>
+        <button class="pill-btn" data-val="A2">仅A2右侧</button>
+        <button class="pill-btn" data-val="B2">仅B2左侧</button>
+      </div>
+      <div class="pill-group" id="filter-gain">
+        <button class="pill-btn active" data-val="10">🔥 20日涨&gt;=10%</button>
+        <button class="pill-btn" data-val="20">🚀 暴涨&gt;=20%</button>
+        <button class="pill-btn" data-val="35">💥 超级牛股&gt;=35%</button>
+        <button class="pill-btn" data-val="0">全部涨幅</button>
+      </div>
+      <div class="pill-group" id="filter-outcome">
+        <button class="pill-btn active" data-val="ALL">全部合并</button>
+        <button class="pill-btn" data-val="win">✅仅成功</button>
+        <button class="pill-btn" data-val="fail">❌仅失败</button>
+        <button class="pill-btn" data-val="neutral">⚪仅普通</button>
+      </div>
+      <div class="pill-group" id="filter-sort">
+        <button class="pill-btn active" data-val="random">🎲随机洗牌</button>
+        <button class="pill-btn" data-val="mfe_desc">🔥按20日最大涨幅</button>
+        <button class="pill-btn" data-val="ret_desc">↓策略高收益</button>
+        <button class="pill-btn" data-val="ret_asc">↑策略大坑</button>
+        <button class="pill-btn" data-val="time_asc">按时间</button>
+        <button class="pill-btn" data-val="unreviewed">仅看未审</button>
+      </div>
+      <button class="action-btn" id="btn-view-skipped">已跳过(0)</button>
+    </div>
+  </header>
+
+  <main class="main-grid">
+    <section class="chart-card">
+      <div class="chart-header">
+        <div class="stock-title" id="stock-title">加载数据中...</div>
+        <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+          <div class="blind-controls" id="blind-controls" style="display:none;">
+            <button class="action-btn" id="btn-step-back">◀ -1根 (A/←)</button>
+            <button class="action-btn primary" id="btn-step1">▶ +1根 (空格/→/D)</button>
+            <button class="action-btn" id="btn-step5">⏩ +5根 (F)</button>
+            <button class="action-btn buy-btn" id="btn-quick-buy">🟢 现价买入 (B)</button>
+            <button class="action-btn sell-btn" id="btn-quick-sell">🔴 现价卖出 (S)</button>
+            <button class="action-btn" id="btn-reveal">👀 掀开后视镜 (Enter/R)</button>
+          </div>
+          <button class="action-btn skip-btn" id="btn-skip-card">⏭️ 跳过此票 (X)</button>
+        </div>
+      </div>
+
+      <div class="blind-pos-strip" id="blind-pos-strip"></div>
+
+      <div class="click-bar">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <div class="pill-group" id="click-mode-group">
+            <button class="pill-btn active" data-cmode="sell_only">🎯 点图即卖(用策买)</button>
+            <button class="pill-btn" data-cmode="buy_sell">🟢 先买后卖</button>
+          </div>
+          <button class="action-btn sell-here-btn" id="btn-sell-here">🎯 我要在这卖 (V)</button>
+          <button class="action-btn buy-btn" id="btn-adopt-strategy">✅ 采纳策略买卖点 (C)</button>
+          <span class="click-hint" id="click-hint">👆 点击图上任意K线，记录“我要在这卖”</span>
+        </div>
+        <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+          <span style="color:var(--muted);font-size:11px;">取价:</span>
+          <div class="pill-group" id="price-field-group">
+            <button class="pill-btn active" data-field="close">收盘</button>
+            <button class="pill-btn" data-field="open">开盘</button>
+            <button class="pill-btn" data-field="low">低点</button>
+            <button class="pill-btn" data-field="high">高点</button>
+          </div>
+          <button class="action-btn" id="btn-clear-marks">🔄 清空买卖点</button>
+        </div>
+      </div>
+
+      <div class="indicator-bar">
+        <div class="ind-chips" id="ind-chips"></div>
+        <div class="ind-adder">
+          <div class="pill-group" id="ind-type-group">
+            <button class="pill-btn active" data-type="MA">MA</button>
+            <button class="pill-btn" data-type="EMA">EMA</button>
+          </div>
+          <input type="number" class="ind-input" id="ind-period-input" min="2" max="250" value="30" />
+          <button class="action-btn" id="btn-add-ind" style="padding:4px 9px;">+ 添加</button>
+          <button class="mini-btn" data-preset="MA:30">MA30</button>
+          <button class="mini-btn" data-preset="MA:120">MA120</button>
+          <button class="mini-btn" data-preset="MA:250">MA250</button>
+          <button class="mini-btn" data-preset="EMA:10">EMA10</button>
+          <button class="mini-btn" data-preset="EMA:120">EMA120</button>
+          <button class="mini-btn" id="btn-reset-ind">恢复默认</button>
+        </div>
+      </div>
+
+      <div class="chart-wrap">
+        <div class="ohlc-hud" id="ohlc-hud">移动光标查看K线与均线（红涨绿跌）</div>
+        <div id="kline-container"></div>
+      </div>
+      <div class="chart-attribution">
+        Charting powered by
+        <a href="https://www.tradingview.com/lightweight-charts/" target="_blank" rel="noopener noreferrer">TradingView Lightweight Charts™</a>
+        (Apache License 2.0)
+      </div>
+    </section>
+
+    <aside class="side-col">
+      <div class="box">
+        <div class="box-title">
+          <span>收益对比（点图即算 · 自动扣费0.15%）</span>
+          <span id="exit-reason-badge" style="color:var(--accent);font-weight:600;"></span>
+        </div>
+        <div class="outcome-grid" id="outcome-grid"></div>
+      </div>
+
+      <div class="box">
+        <div class="box-title">
+          <span>Step 1 · 我的态度（快捷键 1 / 2 / 3）</span>
+          <span id="save-status" style="color:var(--good);font-weight:500;"></span>
+        </div>
+        <div class="attitude-row" id="attitude-row">
+          <button class="att-btn" data-att="good">🟢 好机会</button>
+          <button class="att-btn" data-att="bad">🔴 该过滤</button>
+          <button class="att-btn" data-att="unsure">🟡 待观察</button>
+        </div>
+      </div>
+
+      <div class="box">
+        <div class="box-title"><span>Step 2 · 原因与手感标签（点选多选）</span></div>
+        <div class="tags-wrap" id="tags-wrap"></div>
+      </div>
+
+      <div class="box">
+        <div class="box-title"><span>Step 3 · T日客观体检指标（绝无未来信息）</span></div>
+        <div class="feat-grid" id="feat-grid"></div>
+      </div>
+
+      <div class="box">
+        <details id="note-details">
+          <summary style="cursor:pointer;color:var(--muted);font-weight:600;">可选备注（懒得打字可不填）</summary>
+          <div style="margin-top:8px;">
+            <textarea id="note-input" placeholder="补充一句主观笔记，自动保存..."></textarea>
+          </div>
+        </details>
+      </div>
+    </aside>
+  </main>
+
+  <footer class="bottom-dock">
+    <button class="dock-btn" id="btn-prev">← 上一张 (P)</button>
+    <button class="dock-btn skip" id="btn-dock-skip">⏭️ 跳过 (X)</button>
+    <div class="dock-counter" id="dock-counter">0 / 0</div>
+    <button class="dock-btn" id="btn-next-unrev">跳未审</button>
+    <button class="dock-btn primary" id="btn-next">下一张 → (N)</button>
+  </footer>
+
+  <div class="modal-backdrop" id="distill-modal">
+    <div class="modal">
+      <div class="modal-head">
+        <strong style="font-size:16px;">📊 主观审美汇总 &amp; 止盈调参诊断 &amp; 2026黑箱</strong>
+        <button class="action-btn" id="btn-close-modal">关闭</button>
+      </div>
+      <div id="distill-body">加载中...</div>
+    </div>
+  </div>
+
+  <div class="toast" id="toast"></div>
+
+  <script>
+    const PRESET_TAGS = [
+      "好形态", "卖在加速高潮", "跌破MA5止盈", "跌破MA10止盈",
+      "上涨中继拿稳", "下跌趋势过滤", "缩量承接", "突破回踩",
+      "量能太杂", "高位接盘", "卖飞了", "止损犹豫"
+    ];
+
+    const FIELD_LABEL = { close: "收", open: "开", low: "低", high: "高" };
+    const IND_STORAGE_KEY = "bigb_wb_indicators_v1";
+    const IND_PALETTE = [
+      "#38bdf8", "#a855f7", "#f59e0b", "#ec4899",
+      "#fb923c", "#14b8a6", "#eab308", "#60a5fa",
+      "#f472b6", "#34d399", "#c084fc", "#f87171"
+    ];
+    const DEFAULT_INDICATORS = [
+      { id: "MA_5", type: "MA", period: 5, color: "#38bdf8", visible: true },
+      { id: "MA_10", type: "MA", period: 10, color: "#a855f7", visible: true },
+      { id: "MA_20", type: "MA", period: 20, color: "#f59e0b", visible: true },
+      { id: "MA_60", type: "MA", period: 60, color: "#ec4899", visible: true },
+      { id: "EMA_20", type: "EMA", period: 20, color: "#fb923c", visible: true },
+      { id: "EMA_60", type: "EMA", period: 60, color: "#14b8a6", visible: true },
+    ];
+
+    function loadSavedIndicators() {
+      try {
+        const raw = localStorage.getItem(IND_STORAGE_KEY);
+        if (!raw) return DEFAULT_INDICATORS.map((x) => ({ ...x }));
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed) && parsed.length) return parsed;
+      } catch (e) {}
+      return DEFAULT_INDICATORS.map((x) => ({ ...x }));
+    }
+
+    function saveIndicators() {
+      try {
+        localStorage.setItem(IND_STORAGE_KEY, JSON.stringify(state.indicators));
+      } catch (e) {}
+    }
+
+    const state = {
+      strategyVersion: "v2b",
+      exitRule: "E2",
+      cards: [],
+      featureLabels: {},
+      annotations: {},
+      filtered: [],
+      cursor: 0,
+      engineFilter: "ALL",
+      minGainFilter: 10,
+      outcomeFilter: "ALL",
+      sortMode: "random",
+      showSkippedOnly: false,
+      viewMode: "hindsight",
+      clickMode: "sell_only",
+      hideCode: false,
+      revealIdx: 0,
+      revealed: true,
+      lastSelectedIdx: null,
+      shuffleOrder: {},
+      lastRules: [],
+      indicators: loadSavedIndicators(),
+      newIndType: "MA",
+      lastHoverIdx: null,
+      lastIndValues: null,
+    };
+
+    let chart = null;
+    let candleSeries = null;
+    let volSeries = null;
+    const indicatorSeries = new Map();
+    let noteTimer = null;
+
+    function showToast(msg) {
+      const el = document.getElementById("toast");
+      el.textContent = msg;
+      el.classList.add("show");
+      clearTimeout(el._t);
+      el._t = setTimeout(() => el.classList.remove("show"), 2400);
+    }
+
+    function computeIndicatorData(card, visibleBars, ind) {
+      if (!card || !visibleBars.length) return [];
+      const n = Math.max(2, Number(ind.period) || 5);
+      const pre = Array.isArray(card.pre_closes) ? card.pre_closes : [];
+      const combined = pre.concat(visibleBars.map((b) => b.close));
+      const preLen = pre.length;
+      const out = [];
+
+      if (ind.type === "MA") {
+        let winSum = 0;
+        for (let k = 0; k < combined.length; k++) {
+          winSum += combined[k];
+          if (k >= n) winSum -= combined[k - n];
+          if (k >= preLen && k + 1 >= n) {
+            const bi = k - preLen;
+            out.push({ time: visibleBars[bi].time, value: Number((winSum / n).toFixed(2)) });
+          }
+        }
+      } else {
+        const mult = 2 / (n + 1);
+        let ema = combined[0];
+        for (let k = 0; k < combined.length; k++) {
+          if (k > 0) ema = combined[k] * mult + ema * (1 - mult);
+          if (k >= preLen) {
+            const bi = k - preLen;
+            out.push({ time: visibleBars[bi].time, value: Number(ema.toFixed(2)) });
+          }
+        }
+      }
+      return out;
+    }
+
+    function syncIndicatorSeries(card, visibleBars) {
+      const wantedIds = new Set(state.indicators.map((i) => i.id));
+      for (const [id, series] of indicatorSeries.entries()) {
+        if (!wantedIds.has(id)) {
+          chart.removeSeries(series);
+          indicatorSeries.delete(id);
+        }
+      }
+      const valueMaps = new Map();
+      for (const ind of state.indicators) {
+        let series = indicatorSeries.get(ind.id);
+        if (!series) {
+          series = chart.addLineSeries({
+            color: ind.color,
+            lineWidth: ind.type === "EMA" ? 1.5 : 1.25,
+            lineStyle: ind.type === "EMA" ? LightweightCharts.LineStyle.Dashed : LightweightCharts.LineStyle.Solid,
+            priceLineVisible: false,
+            lastValueVisible: false,
+            crosshairMarkerVisible: false,
+          });
+          indicatorSeries.set(ind.id, series);
+        }
+        series.applyOptions({ visible: Boolean(ind.visible), color: ind.color });
+        const pts = computeIndicatorData(card, visibleBars, ind);
+        series.setData(pts);
+        const byTime = new Map();
+        for (const p of pts) byTime.set(p.time, p.value);
+        valueMaps.set(ind.id, byTime);
+      }
+      state.lastIndValues = valueMaps;
+    }
+
+    function renderIndicatorBar() {
+      const wrap = document.getElementById("ind-chips");
+      wrap.innerHTML = state.indicators.map((ind) => `
+        <span class="ind-chip ${ind.visible ? "" : "off"}" data-id="${ind.id}" title="点击隐藏/显示">
+          <span class="ind-dot" style="background:${ind.color};"></span>
+          <span>${ind.type}${ind.period}</span>
+          <span class="ind-del" data-del="${ind.id}" title="删除该均线">×</span>
+        </span>
+      `).join("");
+    }
+
+    function addCustomIndicator(type, periodRaw) {
+      const period = Math.min(250, Math.max(2, Math.round(Number(periodRaw) || 0)));
+      if (!period) return;
+      const id = `${type}_${period}`;
+      const existing = state.indicators.find((x) => x.id === id);
+      if (existing) {
+        existing.visible = true;
+        showToast(`${type}${period} 已启用`);
+      } else {
+        const usedColors = new Set(state.indicators.map((x) => x.color));
+        const color = IND_PALETTE.find((c) => !usedColors.has(c)) || IND_PALETTE[state.indicators.length % IND_PALETTE.length];
+        state.indicators.push({ id, type, period, color, visible: true });
+        showToast(`已添加 ${type}${period}`);
+      }
+      saveIndicators();
+      renderIndicatorBar();
+      renderCurrent(false);
+    }
+
+    function updateOhlcHud(card, vis, idx) {
+      const hud = document.getElementById("ohlc-hud");
+      if (!card || !vis.length) {
+        hud.textContent = "移动光标查看K线与均线（红涨绿跌）";
+        return;
+      }
+      const useIdx = idx !== null && idx >= 0 && idx < vis.length ? idx : vis.length - 1;
+      const b = vis[useIdx];
+      const prev = useIdx > 0 ? vis[useIdx - 1].close : b.open;
+      const chg = prev > 0 ? ((b.close / prev - 1) * 100) : 0;
+      const colorCls = chg >= 0 ? "pos" : "neg";
+      const relT = useIdx - card.t_index;
+      const tTag = relT === 0 ? " [T信号日]" : (relT > 0 ? ` [T+${relT}]` : ` [T${relT}]`);
+
+      let indHtml = "";
+      if (state.lastIndValues) {
+        for (const ind of state.indicators) {
+          if (!ind.visible) continue;
+          const val = state.lastIndValues.get(ind.id)?.get(b.time);
+          if (val !== undefined) {
+            indHtml += `<span style="color:${ind.color};">${ind.type}${ind.period}:${val.toFixed(2)}</span>`;
+          }
+        }
+      }
+
+      hud.innerHTML =
+        `<span>${b.time}${tTag}</span>` +
+        `<span>开:${b.open.toFixed(2)}</span>` +
+        `<span>高:${b.high.toFixed(2)}</span>` +
+        `<span>低:${b.low.toFixed(2)}</span>` +
+        `<span>收:${b.close.toFixed(2)}</span>` +
+        `<span class="${colorCls}">${chg >= 0 ? "+" : ""}${chg.toFixed(2)}%</span>` +
+        `<span>换手:${b.turnover_rate.toFixed(2)}%</span>` +
+        indHtml;
+    }
+
+    function initChart() {
+      const container = document.getElementById("kline-container");
+      chart = LightweightCharts.createChart(container, {
+        layout: { background: { color: "#131722" }, textColor: "#d1d4dc" },
+        grid: { vertLines: { color: "#1e222d" }, horzLines: { color: "#1e222d" } },
+        crosshair: { mode: LightweightCharts.CrosshairMode.Normal },
+        rightPriceScale: { borderColor: "#2a2e39" },
+        timeScale: { borderColor: "#2a2e39", rightOffset: 6 },
+      });
+
+      candleSeries = chart.addCandlestickSeries({
+        upColor: "#ef5350",
+        downColor: "#26a69a",
+        borderVisible: false,
+        wickUpColor: "#ef5350",
+        wickDownColor: "#26a69a",
+      });
+
+      volSeries = chart.addHistogramSeries({
+        priceFormat: { type: "volume" },
+        priceScaleId: "",
+      });
+      volSeries.priceScale().applyOptions({
+        scaleMargins: { top: 0.82, bottom: 0 },
+      });
+
+      const ro = new ResizeObserver(() => {
+        chart.applyOptions({ width: container.clientWidth, height: container.clientHeight });
+      });
+      ro.observe(container);
+
+      chart.subscribeCrosshairMove((param) => {
+        const card = getCurrentCard();
+        if (!card) return;
+        const vis = getVisibleBars(card);
+        if (!param || !param.time) {
+          state.lastHoverIdx = null;
+          updateOhlcHud(card, vis, null);
+          return;
+        }
+        const idx = vis.findIndex((b) => b.time === param.time);
+        if (idx < 0) return;
+        state.lastHoverIdx = idx;
+        updateOhlcHud(card, vis, idx);
+      });
+
+      chart.subscribeClick((param) => {
+        const card = getCurrentCard();
+        if (!card || !param || !param.time) return;
+        const vis = getVisibleBars(card);
+        const idx = vis.findIndex((b) => b.time === param.time);
+        if (idx < 0) return;
+        state.lastSelectedIdx = idx;
+        if (state.clickMode === "sell_only") {
+          markSellHere(idx);
+        } else {
+          handleBarClick(card, idx);
+        }
+      });
+    }
+
+    function getCurrentCard() {
+      return state.filtered[state.cursor] || null;
+    }
+
+    function getOrInitAnn(cardId) {
+      if (!state.annotations[cardId]) {
+        state.annotations[cardId] = {
+          card_id: cardId,
+          attitude: "",
+          skipped: false,
+          adopted_strategy: false,
+          tags: [],
+          price_field: "close",
+          use_strategy_buy: false,
+          manual_buy_idx: null,
+          manual_buy_date: null,
+          manual_buy_price: null,
+          manual_sell_idx: null,
+          manual_sell_date: null,
+          manual_sell_price: null,
+          manual_ret_pct: null,
+          sell_snapshot: null,
+          note: "",
+        };
+      }
+      return state.annotations[cardId];
+    }
+
+    function buildSellSnapshot(card, ann, buyIdx, sellIdx) {
+      const bars = card.bars;
+      const sellBar = bars[sellIdx];
+      if (!sellBar) return null;
+      const seg = bars.slice(Math.max(0, buyIdx), Math.min(bars.length, sellIdx + 1));
+      const peakHigh = seg.reduce((mx, b) => Math.max(mx, b.high), sellBar.high);
+      const sellPx = Number(ann.manual_sell_price || sellBar.close);
+      const ddPeak = peakHigh > 0 ? Number((((sellPx / peakHigh) - 1) * 100).toFixed(2)) : 0.0;
+
+      const ma5Pts = computeIndicatorData(card, bars.slice(0, sellIdx + 1), { type: "MA", period: 5 });
+      const ma10Pts = computeIndicatorData(card, bars.slice(0, sellIdx + 1), { type: "MA", period: 10 });
+      const ema20Pts = computeIndicatorData(card, bars.slice(0, sellIdx + 1), { type: "EMA", period: 20 });
+      const ma5Val = ma5Pts.length ? ma5Pts[ma5Pts.length - 1].value : sellBar.ma5;
+      const ma10Val = ma10Pts.length ? ma10Pts[ma10Pts.length - 1].value : null;
+      const ema20Val = ema20Pts.length ? ema20Pts[ema20Pts.length - 1].value : sellBar.ema20;
+
+      const prevSlice = bars.slice(Math.max(0, sellIdx - 5), sellIdx);
+      const avgVol5 = prevSlice.length ? prevSlice.reduce((s, b) => s + b.volume, 0) / prevSlice.length : sellBar.volume;
+      const volRatio5 = avgVol5 > 0 ? Number((sellBar.volume / avgVol5).toFixed(2)) : 1.0;
+
+      const span = Math.max(sellBar.high - sellBar.low, 1e-6);
+      const upperShadowPct = Number((((sellBar.high - Math.max(sellBar.open, sellBar.close)) / span) * 100).toFixed(1));
+
+      return {
+        hold_days: Math.max(1, sellIdx - buyIdx + 1),
+        gain_from_buy_pct: Number(ann.manual_ret_pct ?? 0),
+        drawdown_from_peak_pct: ddPeak,
+        below_ma5: Boolean(ma5Val !== null && ma5Val !== undefined && sellBar.close < ma5Val),
+        below_ma10: Boolean(ma10Val !== null && ma10Val !== undefined && sellBar.close < ma10Val),
+        below_ema20: Boolean(ema20Val !== null && ema20Val !== undefined && sellBar.close < ema20Val),
+        vol_ratio_5d: volRatio5,
+        upper_shadow_pct: upperShadowPct,
+        is_bear_bar: Boolean(sellBar.close < sellBar.open),
+        vs_strategy_pct: Number(((ann.manual_ret_pct ?? 0) - card.strategy_ret_pct).toFixed(2)),
+      };
+    }
+
+    function recomputeManualPrices(card, ann) {
+      const field = ann.price_field || "close";
+      if (ann.manual_buy_idx !== null && card.bars[ann.manual_buy_idx]) {
+        const b = card.bars[ann.manual_buy_idx];
+        ann.manual_buy_date = b.time;
+        ann.manual_buy_price =
+          ann.use_strategy_buy && ann.manual_buy_idx === card.buy_index
+            ? Number(card.buy_price.toFixed(2))
+            : Number(b[field].toFixed(2));
+      } else {
+        ann.manual_buy_date = null;
+        ann.manual_buy_price = null;
+      }
+      if (ann.manual_sell_idx !== null && card.bars[ann.manual_sell_idx]) {
+        const s = card.bars[ann.manual_sell_idx];
+        ann.manual_sell_date = s.time;
+        ann.manual_sell_price = Number(s[field].toFixed(2));
+      } else {
+        ann.manual_sell_date = null;
+        ann.manual_sell_price = null;
+      }
+      if (ann.manual_buy_price > 0 && ann.manual_sell_price > 0) {
+        ann.manual_ret_pct = Number((((ann.manual_sell_price / ann.manual_buy_price) - 1) * 100 - 0.15).toFixed(2));
+        ann.sell_snapshot = buildSellSnapshot(card, ann, ann.manual_buy_idx, ann.manual_sell_idx);
+      } else {
+        ann.manual_ret_pct = null;
+        ann.sell_snapshot = null;
+      }
+    }
+
+    function markSellHere(targetIdx) {
+      const card = getCurrentCard();
+      if (!card) return;
+      const ann = getOrInitAnn(card.card_id);
+      let sellIdx = targetIdx;
+      if (sellIdx === undefined || sellIdx === null) {
+        if (state.viewMode === "blind" && !state.revealed) {
+          sellIdx = state.revealIdx;
+        } else {
+          sellIdx = state.lastSelectedIdx !== null ? state.lastSelectedIdx : card.bars.length - 1;
+        }
+      }
+      if (ann.manual_buy_idx === null) {
+        ann.manual_buy_idx = card.buy_index;
+        ann.use_strategy_buy = true;
+      }
+      if (sellIdx <= ann.manual_buy_idx) {
+        showToast("卖点必须在买点之后（请先推进或点击买点右侧的K线）");
+        return;
+      }
+      ann.adopted_strategy = false;
+      ann.manual_sell_idx = sellIdx;
+      recomputeManualPrices(card, ann);
+      renderCurrent(false);
+      saveAnnotation(card.card_id);
+      const diff = Number((ann.manual_ret_pct - card.strategy_ret_pct).toFixed(2));
+      const dd = ann.sell_snapshot ? ann.sell_snapshot.drawdown_from_peak_pct : 0;
+      showToast(
+        `🎯 已记录卖点！净收益 ${ann.manual_ret_pct >= 0 ? "+" : ""}${ann.manual_ret_pct}%（比策略 ${diff >= 0 ? "多吃 +" : "少吃 "}${diff}%，距高点回撤 ${dd}%）`
+      );
+    }
+
+    function adoptStrategyPoints() {
+      const card = getCurrentCard();
+      if (!card) return;
+      if (state.viewMode === "blind" && !state.revealed) {
+        state.revealIdx = card.bars.length - 1;
+        state.revealed = true;
+      }
+      const ann = getOrInitAnn(card.card_id);
+      const buyBar = card.bars[card.buy_index];
+      const sellBar = card.bars[card.sell_index];
+      if (!buyBar || !sellBar) return;
+
+      ann.adopted_strategy = true;
+      ann.use_strategy_buy = true;
+      ann.manual_buy_idx = card.buy_index;
+      ann.manual_buy_date = buyBar.time;
+      ann.manual_buy_price = Number(card.buy_price.toFixed(2));
+      ann.manual_sell_idx = card.sell_index;
+      ann.manual_sell_date = sellBar.time;
+      ann.manual_sell_price = Number(card.sell_price.toFixed(2));
+      ann.manual_ret_pct = Number(card.strategy_ret_pct.toFixed(2));
+      ann.sell_snapshot = buildSellSnapshot(card, ann, card.buy_index, card.sell_index);
+      renderCurrent(false);
+      saveAnnotation(card.card_id);
+      showToast(`✅ 已采纳策略买卖点（${card.strategy_ret_pct >= 0 ? "+" : ""}${card.strategy_ret_pct}%），已自动存档`);
+    }
+
+    function handleBarClick(card, idx) {
+      const ann = getOrInitAnn(card.card_id);
+      ann.adopted_strategy = false;
+      if (ann.manual_buy_idx === null) {
+        ann.manual_buy_idx = idx;
+        ann.use_strategy_buy = false;
+        ann.manual_sell_idx = null;
+        if (state.viewMode === "blind" && !state.revealed) {
+          showToast("🟢 已买入！按 空格 / → 逐根载入后续 K 线，按 S 或点 🎯我要在这卖 卖出");
+        }
+      } else if (ann.manual_sell_idx === null) {
+        if (idx <= ann.manual_buy_idx) {
+          ann.manual_buy_idx = idx;
+          ann.use_strategy_buy = false;
+          showToast("买点已更新到这天；推进或点右侧某天设卖点");
+        } else {
+          ann.manual_sell_idx = idx;
+        }
+      } else {
+        ann.manual_buy_idx = idx;
+        ann.use_strategy_buy = false;
+        ann.manual_sell_idx = null;
+      }
+      recomputeManualPrices(card, ann);
+      renderCurrent(false);
+      saveAnnotation(card.card_id);
+    }
+
+    function quickBuy() {
+      const card = getCurrentCard();
+      if (!card) return;
+      const ann = getOrInitAnn(card.card_id);
+      ann.adopted_strategy = false;
+      ann.manual_buy_idx = state.revealIdx;
+      ann.use_strategy_buy = false;
+      ann.manual_sell_idx = null;
+      recomputeManualPrices(card, ann);
+      renderCurrent(false);
+      saveAnnotation(card.card_id);
+      showToast("🟢 已按当前K线买入！按 空格 / → 看下一根，按 S 或 V 卖出");
+    }
+
+    function quickSell() {
+      const card = getCurrentCard();
+      if (!card) return;
+      const ann = getOrInitAnn(card.card_id);
+      if (ann.manual_buy_idx === null) {
+        showToast("请先点图或按 B 买入（或用 🎯 我要在这卖）");
+        return;
+      }
+      if (state.revealIdx <= ann.manual_buy_idx) {
+        showToast("A股T+1：请先按 空格 / → 推进至少1根K线再卖出");
+        return;
+      }
+      ann.adopted_strategy = false;
+      ann.manual_sell_idx = state.revealIdx;
+      recomputeManualPrices(card, ann);
+      renderCurrent(false);
+      saveAnnotation(card.card_id);
+      showToast(`🔴 已卖出！本单手动净收益 ${ann.manual_ret_pct >= 0 ? "+" : ""}${ann.manual_ret_pct}%`);
+    }
+
+    async function toggleSkipCurrent() {
+      const card = getCurrentCard();
+      if (!card) return;
+      const ann = getOrInitAnn(card.card_id);
+      const nextSkipped = !Boolean(ann.skipped);
+      ann.skipped = nextSkipped;
+      await saveAnnotation(card.card_id);
+      state.filtered = state.filtered.filter((c) => c.card_id !== card.card_id);
+      if (state.cursor >= state.filtered.length) {
+        state.cursor = Math.max(0, state.filtered.length - 1);
+      }
+      onCardSwitch({ fitChart: true });
+      showToast(
+        nextSkipped
+          ? "⏭️ 已跳过此票（不再显示，可在顶部「已跳过」找回）"
+          : "↩️ 已恢复此票到正常队列"
+      );
+    }
+
+    function stepBars(delta) {
+      const card = getCurrentCard();
+      if (!card) return;
+      if (delta < 0) {
+        state.revealIdx = Math.max(card.t_index, state.revealIdx + delta);
+        state.revealed = state.revealIdx >= card.bars.length - 1;
+      } else {
+        state.revealIdx = Math.min(card.bars.length - 1, state.revealIdx + delta);
+        if (state.revealIdx >= card.bars.length - 1) state.revealed = true;
+      }
+      renderCurrent(false);
+      if (chart) chart.timeScale().scrollToRealTime();
+    }
+
+    async function saveAnnotation(cardId) {
+      const ann = state.annotations[cardId];
+      if (!ann) return;
+      document.getElementById("save-status").textContent = "保存中...";
+      try {
+        const res = await fetch("/api/annotation", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(ann),
+        });
+        const data = await res.json();
+        if (data.ok) {
+          state.annotations[cardId] = data.annotation;
+          document.getElementById("save-status").textContent = "已自动保存 ✓";
+          updateTopProgress();
+        }
+      } catch (err) {
+        document.getElementById("save-status").textContent = "保存失败!";
+      }
+    }
+
+    function getVisibleBars(card) {
+      if (state.viewMode === "hindsight" || state.revealed) {
+        return card.bars;
+      }
+      return card.bars.slice(0, Math.min(card.bars.length, state.revealIdx + 1));
+    }
+
+    function isOutcomeVisible(card) {
+      return state.viewMode === "hindsight" || state.revealed || state.revealIdx >= card.bars.length - 1;
+    }
+
+    function buildShuffleMap() {
+      const ids = state.cards.map((c) => c.card_id);
+      for (let i = ids.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [ids[i], ids[j]] = [ids[j], ids[i]];
+      }
+      state.shuffleOrder = {};
+      ids.forEach((id, i) => { state.shuffleOrder[id] = i; });
+    }
+
+    function applyFilters({ keepCurrentId = true } = {}) {
+      const prevId = keepCurrentId && getCurrentCard() ? getCurrentCard().card_id : null;
+      let list = state.cards.filter((c) => {
+        const a = state.annotations[c.card_id];
+        const isSkipped = Boolean(a && a.skipped);
+        if (state.showSkippedOnly) {
+          if (!isSkipped) return false;
+        } else if (isSkipped) {
+          return false;
+        }
+        if (state.engineFilter !== "ALL" && c.engine !== state.engineFilter) return false;
+        if (state.minGainFilter > 0 && c.mfe20_pct < state.minGainFilter) return false;
+        if (state.outcomeFilter !== "ALL" && c.outcome_bucket !== state.outcomeFilter) return false;
+        if (state.sortMode === "unreviewed") {
+          const done = a && (a.attitude || a.adopted_strategy || a.manual_buy_idx !== null || a.manual_sell_idx !== null || (a.tags && a.tags.length));
+          if (done) return false;
+        }
+        return true;
+      });
+
+      if (state.sortMode === "random") {
+        list.sort((a, b) => (state.shuffleOrder[a.card_id] ?? 0) - (state.shuffleOrder[b.card_id] ?? 0));
+      } else if (state.sortMode === "mfe_desc") {
+        list.sort((a, b) => b.mfe20_pct - a.mfe20_pct);
+      } else if (state.sortMode === "ret_desc") {
+        list.sort((a, b) => b.strategy_ret_pct - a.strategy_ret_pct);
+      } else if (state.sortMode === "ret_asc") {
+        list.sort((a, b) => a.strategy_ret_pct - b.strategy_ret_pct);
+      } else if (state.sortMode === "time_asc") {
+        list.sort((a, b) => a.signal_date_raw.localeCompare(b.signal_date_raw));
+      }
+
+      state.filtered = list;
+      if (prevId) {
+        const idx = list.findIndex((c) => c.card_id === prevId);
+        state.cursor = idx >= 0 ? idx : 0;
+      } else {
+        state.cursor = 0;
+      }
+      onCardSwitch({ fitChart: true });
+    }
+
+    function onCardSwitch({ fitChart = true } = {}) {
+      state.lastHoverIdx = null;
+      state.lastSelectedIdx = null;
+      const card = getCurrentCard();
+      if (card) {
+        if (state.viewMode === "blind") {
+          state.revealIdx = card.t_index;
+          state.revealed = false;
+        } else {
+          state.revealIdx = card.bars.length - 1;
+          state.revealed = true;
+        }
+      }
+      renderCurrent(fitChart);
+    }
+
+    function updateTopProgress() {
+      let rev = 0, good = 0, bad = 0, skipped = 0;
+      for (const c of state.cards) {
+        const a = state.annotations[c.card_id];
+        if (!a) continue;
+        if (a.skipped) { skipped++; continue; }
+        if (a.attitude || a.adopted_strategy || a.manual_buy_idx !== null || a.manual_sell_idx !== null || (a.tags && a.tags.length)) rev++;
+        if (a.attitude === "good") good++;
+        if (a.attitude === "bad") bad++;
+      }
+      document.getElementById("progress-pill").textContent =
+        `已审 ${rev} · 跳过 ${skipped} / ${state.cards.length} · 🟢${good} · 🔴${bad}`;
+      const skipViewBtn = document.getElementById("btn-view-skipped");
+      skipViewBtn.textContent = state.showSkippedOnly ? `↩️ 返回队列 (已跳过${skipped})` : `已跳过(${skipped})`;
+      skipViewBtn.classList.toggle("active-toggle", state.showSkippedOnly);
+    }
+
+    function updateClickModeButtons() {
+      document.querySelectorAll("#click-mode-group .pill-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.cmode === state.clickMode);
+      });
+    }
+
+    function renderCurrent(fitChart = false) {
+      updateTopProgress();
+      updateClickModeButtons();
+      const total = state.filtered.length;
+      document.getElementById("dock-counter").textContent = total ? `${state.cursor + 1} / ${total}` : "0 / 0";
+      const blindCtrls = document.getElementById("blind-controls");
+      blindCtrls.style.display = state.viewMode === "blind" ? "flex" : "none";
+
+      const skipLabel = state.showSkippedOnly ? "↩️ 取消跳过 (X)" : "⏭️ 跳过此票 (X)";
+      document.getElementById("btn-skip-card").textContent = skipLabel;
+      document.getElementById("btn-dock-skip").textContent = state.showSkippedOnly ? "↩️ 恢复 (X)" : "⏭️ 跳过 (X)";
+
+      const posStrip = document.getElementById("blind-pos-strip");
+      posStrip.classList.remove("open");
+
+      const card = getCurrentCard();
+      if (!card) {
+        document.getElementById("stock-title").textContent = state.showSkippedOnly
+          ? "目前没有跳过的股票"
+          : "当前筛选下没有符合条件的股票（可调整上方涨幅或筛选胶囊）";
+        candleSeries.setData([]);
+        volSeries.setData([]);
+        for (const s of indicatorSeries.values()) s.setData([]);
+        updateOhlcHud(null, [], null);
+        return;
+      }
+
+      const ann = getOrInitAnn(card.card_id);
+      const showOut = isOutcomeVisible(card);
+      const vis = getVisibleBars(card);
+
+      // Header badges
+      const engCls = card.engine === "A2" ? "badge-a2" : "badge-b2";
+      const outMap = {
+        win: `<span class="badge badge-win">✅ 策略 ${card.strategy_ret_pct >= 0 ? "+" : ""}${card.strategy_ret_pct}%</span>`,
+        fail: `<span class="badge badge-fail">❌ 策略 ${card.strategy_ret_pct}%</span>`,
+        neutral: `<span class="badge badge-neu">⚪ 策略 ${card.strategy_ret_pct >= 0 ? "+" : ""}${card.strategy_ret_pct}%</span>`,
+      };
+      const bigBadge = showOut && card.mfe20_pct >= 20
+        ? `<span class="badge badge-bigwin">🚀 20日大涨 +${card.mfe20_pct}%</span>`
+        : "";
+      const codeHtml = state.hideCode ? "****** · 盲测隐藏" : `${card.symbol_name} (${card.full_code || card.code || ""}) · ${card.industry}`;
+      const dateHtml = state.hideCode && !showOut ? "****-**-**" : `信号日 ${card.signal_date}`;
+      document.getElementById("stock-title").innerHTML =
+        `<span class="badge ${engCls}">${card.engine_label}</span>` +
+        `<span>${codeHtml}</span>` +
+        `<span style="color:var(--muted);font-size:13px;font-weight:500;">${dateHtml}</span>` +
+        bigBadge +
+        (showOut ? outMap[card.outcome_bucket] : `<span class="badge badge-neu">🙈 盲测推进 T+${Math.max(0, state.revealIdx - card.t_index)}</span>`);
+
+      // Live Blind Position strip
+      if (state.viewMode === "blind" && !showOut && ann.manual_buy_idx !== null && ann.manual_sell_idx === null && vis.length) {
+        const curBar = vis[vis.length - 1];
+        const heldDays = (vis.length - 1) - ann.manual_buy_idx;
+        const floatPct = ann.manual_buy_price > 0
+          ? Number((((curBar.close / ann.manual_buy_price) - 1) * 100 - 0.15).toFixed(2))
+          : 0;
+        const cls = floatPct >= 0 ? "pos" : "neg";
+        posStrip.innerHTML =
+          `<span>持仓第 <strong>${heldDays}</strong> 天 · 买入价 ${ann.manual_buy_price} · 最新收盘 ${curBar.close.toFixed(2)} · 浮动净盈亏 <span class="${cls}">${floatPct >= 0 ? "+" : ""}${floatPct}%</span></span>` +
+          `<span style="color:var(--muted);">按 <strong>空格 / →</strong> 载入下一根 · 按 <strong>V</strong> 或点「🎯我要在这卖」锁定卖点</span>`;
+        posStrip.classList.add("open");
+      }
+
+      const btnAdopt = document.getElementById("btn-adopt-strategy");
+      btnAdopt.textContent = ann.adopted_strategy ? "✅ 已采纳策略买卖点 (C)" : "✅ 采纳策略买卖点 (C)";
+      btnAdopt.classList.toggle("adopted-active", Boolean(ann.adopted_strategy));
+
+      // Click hint & price field pills
+      const fLab = FIELD_LABEL[ann.price_field || "close"] || "收";
+      const hintEl = document.getElementById("click-hint");
+      if (ann.adopted_strategy) {
+        hintEl.textContent = `✅ 已采纳策略买卖点: 买 ${card.buy_price} → 卖 ${card.sell_price} (${card.strategy_ret_pct >= 0 ? "+" : ""}${card.strategy_ret_pct}%)`;
+      } else if (ann.manual_sell_idx !== null) {
+        hintEl.textContent = `🎯 我要在这卖: ${ann.manual_sell_date} @ ${ann.manual_sell_price} (${ann.manual_ret_pct >= 0 ? "+" : ""}${ann.manual_ret_pct}%)`;
+      } else if (state.clickMode === "sell_only") {
+        hintEl.textContent = `👆 直接点图上理想卖出那天（自动以策买 ${card.buy_price} 为成本，取「${fLab}盘价」）`;
+      } else if (ann.manual_buy_idx === null) {
+        hintEl.textContent = state.viewMode === "blind"
+          ? `👆 点K线或按 B 🟢买入（取「${fLab}盘价」），按 空格/→ 逐根推演`
+          : `👆 先点一根K线设 🟢买点（取「${fLab}盘价」）`;
+      } else {
+        hintEl.textContent = `🟢 已买入 ${ann.manual_buy_date} @ ${ann.manual_buy_price} · 点右侧K线或按 V「我要在这卖」`;
+      }
+      document.querySelectorAll("#price-field-group .pill-btn").forEach((btn) => {
+        btn.classList.toggle("active", btn.dataset.field === (ann.price_field || "close"));
+      });
+
+      // Render chart data
+      candleSeries.setData(vis.map((b) => ({ time: b.time, open: b.open, high: b.high, low: b.low, close: b.close })));
+      volSeries.setData(
+        vis.map((b) => ({
+          time: b.time,
+          value: b.volume,
+          color: b.close >= b.open ? "rgba(239,68,68,0.45)" : "rgba(34,197,94,0.45)",
+        }))
+      );
+      syncIndicatorSeries(card, vis);
+      updateOhlcHud(card, vis, state.lastHoverIdx);
+
+      const markers = [];
+      if (card.bars[card.t_index] && card.t_index < vis.length) {
+        markers.push({
+          time: card.bars[card.t_index].time,
+          position: "belowBar",
+          color: "#f59e0b",
+          shape: "circle",
+          text: "T信号",
+        });
+      }
+      if (showOut) {
+        if (card.bars[card.buy_index]) {
+          markers.push({
+            time: card.bars[card.buy_index].time,
+            position: "belowBar",
+            color: "#38bdf8",
+            shape: "arrowUp",
+            text: `策买@${card.buy_price}`,
+          });
+        }
+        if (card.split_sell_index !== null && card.bars[card.split_sell_index]) {
+          markers.push({
+            time: card.bars[card.split_sell_index].time,
+            position: "aboveBar",
+            color: "#a78bfa",
+            shape: "arrowDown",
+            text: `半仓+20%`,
+          });
+        }
+        if (card.bars[card.sell_index] && !ann.adopted_strategy) {
+          markers.push({
+            time: card.bars[card.sell_index].time,
+            position: "aboveBar",
+            color: "#cbd5e1",
+            shape: "arrowDown",
+            text: `策卖@${card.sell_price}`,
+          });
+        }
+      }
+      if (ann.manual_buy_idx !== null && ann.manual_buy_idx < vis.length && card.bars[ann.manual_buy_idx] && !(ann.use_strategy_buy && showOut)) {
+        markers.push({
+          time: card.bars[ann.manual_buy_idx].time,
+          position: "belowBar",
+          color: "#10b981",
+          shape: "arrowUp",
+          text: `我买@${ann.manual_buy_price}`,
+        });
+      }
+      if (ann.adopted_strategy && showOut && card.bars[card.sell_index]) {
+        markers.push({
+          time: card.bars[card.sell_index].time,
+          position: "aboveBar",
+          color: "#10b981",
+          shape: "arrowDown",
+          text: `✅已采纳策卖@${card.sell_price}(${card.strategy_ret_pct >= 0 ? "+" : ""}${card.strategy_ret_pct}%)`,
+        });
+      } else if (ann.manual_sell_idx !== null && ann.manual_sell_idx < vis.length && card.bars[ann.manual_sell_idx]) {
+        markers.push({
+          time: card.bars[ann.manual_sell_idx].time,
+          position: "aboveBar",
+          color: "#f43f5e",
+          shape: "arrowDown",
+          text: `🎯我要在这卖@${ann.manual_sell_price}(${ann.manual_ret_pct >= 0 ? "+" : ""}${ann.manual_ret_pct}%)`,
+        });
+      }
+      markers.sort((a, b) => a.time.localeCompare(b.time));
+      candleSeries.setMarkers(markers);
+      if (fitChart) {
+        chart.timeScale().fitContent();
+      }
+
+      // Outcome tiles
+      document.getElementById("exit-reason-badge").textContent = showOut ? card.exit_reason : "盲测遮罩中";
+      const manualValHtml =
+        ann.manual_ret_pct !== null
+          ? `<span class="${ann.manual_ret_pct >= 0 ? "pos" : "neg"}">${ann.manual_ret_pct >= 0 ? "+" : ""}${ann.manual_ret_pct}%</span>`
+          : `<span style="color:var(--muted);">点图/按V标卖点后计算</span>`;
+
+      const vsHtml =
+        showOut && ann.manual_ret_pct !== null
+          ? (() => {
+              const d = Number((ann.manual_ret_pct - card.strategy_ret_pct).toFixed(2));
+              const dd = ann.sell_snapshot ? ann.sell_snapshot.drawdown_from_peak_pct : 0;
+              return `<span class="${d >= 0 ? "pos" : "neg"}">${d >= 0 ? "多吃 +" : "少吃 "}${d}%</span> <span style="font-size:11px;color:var(--muted);">(距高点${dd}%)</span>`;
+            })()
+          : (showOut ? `持 ${card.hold_days} 日 · 得分 ${card.score}` : "推进到终点可见");
+
+      const mfe40Txt = card.mfe40_pct !== undefined ? ` / 40日:+${card.mfe40_pct}%` : "";
+      document.getElementById("outcome-grid").innerHTML = `
+        <div class="stat-tile">
+          <div class="stat-label">策略 ${state.exitRule} 净收益 (vs E0)</div>
+          <div class="stat-val ${showOut ? (card.strategy_ret_pct >= 0 ? "pos" : "neg") : ""}">
+            ${showOut ? `${card.strategy_ret_pct >= 0 ? "+" : ""}${card.strategy_ret_pct}% <span style="font-size:11px;color:var(--muted);">(E0:${card.e0_ret_pct}%)</span>` : "???"}
+          </div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">🎯 我要在这卖 净收益</div>
+          <div class="stat-val">${manualValHtml}</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">20日摸高 / 死拿20日</div>
+          <div class="stat-val" style="font-size:13px;">${showOut ? `+${card.mfe20_pct}%${mfe40Txt} / ${card.hold20_ret_pct}%` : "???"}</div>
+        </div>
+        <div class="stat-tile">
+          <div class="stat-label">人机差距 / 状态</div>
+          <div class="stat-val" style="font-size:13px;">${vsHtml}</div>
+        </div>
+      `;
+
+      // Attitude buttons
+      document.querySelectorAll("#attitude-row .att-btn").forEach((btn) => {
+        const a = btn.dataset.att;
+        btn.classList.remove("sel-good", "sel-bad", "sel-unsure");
+        if (ann.attitude === a) btn.classList.add(`sel-${a}`);
+      });
+
+      // Tags
+      const tagWrap = document.getElementById("tags-wrap");
+      tagWrap.innerHTML = PRESET_TAGS.map((t) => {
+        const active = (ann.tags || []).includes(t) ? "active" : "";
+        return `<button class="tag-pill ${active}" data-tag="${t}">${t}</button>`;
+      }).join("");
+
+      // T-day features
+      const featEl = document.getElementById("feat-grid");
+      const featRows = Object.entries(card.features || {}).map(([k, v]) => {
+        const label = state.featureLabels[k] || k;
+        return `<div class="feat-row"><span class="feat-name">${label}</span><span class="feat-num">${v}</span></div>`;
+      });
+      featEl.innerHTML = featRows.join("");
+
+      // Note
+      document.getElementById("note-input").value = ann.note || "";
+      document.getElementById("save-status").textContent = ann.attitude || ann.adopted_strategy || ann.manual_buy_idx !== null || ann.manual_sell_idx !== null ? "已存档" : "";
+    }
+
+    async function loadInitialData() {
+      const res = await fetch("/api/dataset");
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById("stock-title").textContent = data.error || "加载失败";
+        return;
+      }
+      state.strategyVersion = data.dataset.strategy_version || "v2b";
+      state.exitRule = data.dataset.exit_rule || "E2";
+      document.getElementById("strategy-badge").textContent = `${state.strategyVersion.toUpperCase()} · ${state.exitRule}`;
+      state.cards = data.dataset.cards || [];
+      state.featureLabels = data.dataset.feature_labels || {};
+      state.annotations = data.annotations || {};
+      buildShuffleMap();
+      renderIndicatorBar();
+      applyFilters({ keepCurrentId: false });
+    }
+
+    function navigate(delta) {
+      if (!state.filtered.length) return;
+      state.cursor = (state.cursor + delta + state.filtered.length) % state.filtered.length;
+      onCardSwitch({ fitChart: true });
+    }
+
+    function jumpNextUnreviewed() {
+      if (!state.filtered.length) return;
+      for (let step = 1; step <= state.filtered.length; step++) {
+        const idx = (state.cursor + step) % state.filtered.length;
+        const c = state.filtered[idx];
+        const a = state.annotations[c.card_id];
+        if (!a || (!a.attitude && !a.adopted_strategy && a.manual_buy_idx === null && a.manual_sell_idx === null && !(a.tags || []).length)) {
+          state.cursor = idx;
+          onCardSwitch({ fitChart: true });
+          return;
+        }
+      }
+      showToast("当前筛选下全部都审阅完啦！");
+    }
+
+    async function openDistillModal() {
+      const modal = document.getElementById("distill-modal");
+      const body = document.getElementById("distill-body");
+      modal.classList.add("open");
+      body.innerHTML = "正在统计你的标注、卖点调参特征与提炼过滤规则...";
+      const res = await fetch("/api/distill");
+      const rep = await res.json();
+      state.lastRules = rep.suggested_rules || [];
+
+      const ms = rep.manual_summary;
+      const att = rep.attitude_summary;
+      const st = rep.sell_tuning_summary || { count: 0, records: [] };
+
+      const sellRecordsHtml = (st.records || []).slice(-12).reverse().map((r) => `
+        <tr>
+          <td>${r.adopted_strategy ? "✅采纳" : "🎯改卖"} · ${r.symbol_name || r.full_code || ""} (${r.engine})</td>
+          <td>${r.sell_date}</td>
+          <td>${r.hold_days}天</td>
+          <td class="${r.manual_ret_pct >= 0 ? "pos" : "neg"}">${r.manual_ret_pct >= 0 ? "+" : ""}${r.manual_ret_pct}%</td>
+          <td>${r.strategy_ret_pct}%</td>
+          <td class="${r.extra_gain_pct >= 0 ? "pos" : "neg"}">${r.extra_gain_pct >= 0 ? "+" : ""}${r.extra_gain_pct}%</td>
+          <td>${r.drawdown_from_peak_pct}%</td>
+          <td>${r.below_ma5 ? "破MA5" : "MA5上"} / ${r.below_ma10 ? "破MA10" : "MA10上"}</td>
+        </tr>
+      `).join("");
+
+      const sellSectionHtml = st.count > 0 ? `
+        <div class="box" style="background:#0f172a;border-color:#e11d48;">
+          <div class="box-title"><span style="color:#fda4af;">🎯 你的卖点调参诊断（共 ${st.count} 笔：已采纳策略 ${st.adopted_count || 0} 笔 · 手动改卖点 ${st.custom_sell_count || 0} 笔）</span></div>
+          <div style="font-size:12px;line-height:1.7;">
+            手动卖点均益 <strong class="${st.avg_sell_ret >= 0 ? "pos" : "neg"}">${st.avg_sell_ret >= 0 ? "+" : ""}${st.avg_sell_ret}%</strong>
+            vs 现行策略 ${state.exitRule} 均益 <strong>${st.avg_strategy_ret}%</strong>
+            （人眼平均 <strong class="${st.avg_extra_gain >= 0 ? "pos" : "neg"}">${st.avg_extra_gain >= 0 ? "多吃 +" : "少吃 "}${st.avg_extra_gain}%</strong>）；
+            <br/>
+            卖出规律体检：中位持有 <strong>${st.median_hold_days}</strong> 天 · 距期间最高点中位回撤 <strong>${st.median_drawdown_from_peak_pct}%</strong>（均值 ${st.avg_drawdown_from_peak_pct}%） ·
+            跌破 MA5 离场占比 <strong>${st.below_ma5_pct}%</strong> · 跌破 MA10 占比 <strong>${st.below_ma10_pct}%</strong> · 跌破 EMA20 占比 <strong>${st.below_ema20_pct}%</strong> · 阴线卖出占比 <strong>${st.bear_bar_pct}%</strong> · 卖出日均量比(vs前5日) <strong>${st.avg_vol_ratio_5d}x</strong>
+          </div>
+          <table style="margin-top:4px;">
+            <thead><tr><th>标的</th><th>卖出日</th><th>持有</th><th>你卖出收益</th><th>策略${state.exitRule}</th><th>差值</th><th>距高点回撤</th><th>均线状态</th></tr></thead>
+            <tbody>${sellRecordsHtml}</tbody>
+          </table>
+        </div>
+      ` : `
+        <div class="box" style="background:#0f172a;">
+          <div class="box-title"><span>🎯「我要在这卖」止盈调参诊断</span></div>
+          <div style="color:var(--muted);">暂无记录：在图上点击理想卖出位置（或按 V 键）标记大涨股的“我要在这卖”，此处会自动统计你的最佳回撤阈值与破线卖出规律，用于后续升级 E4 止盈参数。</div>
+        </div>
+      `;
+
+      const rulesHtml = (rep.suggested_rules || []).length
+        ? rep.suggested_rules.map((r, i) => `
+            <div class="rule-item">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;flex:1;">
+                <input type="checkbox" class="rule-check" data-idx="${i}" checked />
+                <span><strong>${r.label}</strong> <code>${r.op} ${r.threshold}</code></span>
+              </label>
+              <span style="color:var(--muted);font-size:11px;">好中位 ${r.good_median} vs 差中位 ${r.bad_median} (Δ=${r.delta})</span>
+            </div>
+          `).join("")
+        : `<div style="color:var(--warn);padding:8px;background:var(--panel-2);border-radius:8px;">${rep.hint || "暂无可提炼规则"}</div>`;
+
+      const tagRows = (rep.tag_stats || []).map((t) =>
+        `<tr><td>${t.tag}</td><td>${t.count}</td><td class="${t.avg_ret >= 0 ? "pos" : "neg"}">${t.avg_ret >= 0 ? "+" : ""}${t.avg_ret}%</td><td>${t.win_rate}%</td></tr>`
+      ).join("") || `<tr><td colspan="4" style="color:var(--muted);">暂无标签数据</td></tr>`;
+
+      body.innerHTML = `
+        <div class="outcome-grid" style="grid-template-columns:repeat(4,1fr);">
+          <div class="stat-tile">
+            <div class="stat-label">审阅进度</div>
+            <div class="stat-val">${rep.counts.reviewed} / ${rep.counts.total}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">已跳过不看</div>
+            <div class="stat-val">${rep.counts.skipped || 0}</div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">🟢好机会实盘均益 / 胜率</div>
+            <div class="stat-val pos">${att.good.avg_ret}% / ${att.good.win_rate}% <span style="font-size:11px;color:var(--muted);">(${att.good.count}张)</span></div>
+          </div>
+          <div class="stat-tile">
+            <div class="stat-label">🔴该过滤实盘均益 / 胜率</div>
+            <div class="stat-val ${att.bad.avg_ret >= 0 ? "pos" : "neg"}">${att.bad.avg_ret}% / ${att.bad.win_rate}% <span style="font-size:11px;color:var(--muted);">(${att.bad.count}张)</span></div>
+          </div>
+        </div>
+
+        ${sellSectionHtml}
+
+        <div class="box" style="background:#0f172a;">
+          <div class="box-title"><span>完整买卖配对统计（${ms.count} 张）</span></div>
+          <div>
+            手动均益 <strong>${ms.avg_manual_ret >= 0 ? "+" : ""}${ms.avg_manual_ret}%</strong>（胜率 ${ms.manual_win_rate}%）
+            vs 策略均益 <strong>${ms.avg_strategy_ret >= 0 ? "+" : ""}${ms.avg_strategy_ret}%</strong>（胜率 ${ms.strategy_win_rate}%），
+            买点平均偏移 <strong>${ms.avg_buy_offset_days}</strong> 日，卖点平均偏移 <strong>${ms.avg_sell_offset_days}</strong> 日。
+          </div>
+        </div>
+
+        <div>
+          <div class="box-title" style="margin-bottom:6px;"><span>系统自动提炼的新规则（基于你挑出的好机会 vs 该过滤）</span></div>
+          <div style="display:flex;flex-direction:column;gap:6px;">${rulesHtml}</div>
+        </div>
+
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="action-btn gold" id="btn-run-2026">🚀 用选中规则考 2026 黑箱（样本外验证）</button>
+          <span style="color:var(--muted);font-size:11px;">注：2026年数据全程物理锁定于后端，不向页面暴露任何个股名单</span>
+        </div>
+        <div id="blackbox-result"></div>
+
+        <div>
+          <div class="box-title" style="margin-bottom:4px;"><span>标签收益归因</span></div>
+          <table>
+            <thead><tr><th>标签</th><th>次数</th><th>策略均益</th><th>胜率</th></tr></thead>
+            <tbody>${tagRows}</tbody>
+          </table>
+        </div>
+      `;
+
+      document.getElementById("btn-run-2026").onclick = async () => {
+        const chosen = [];
+        document.querySelectorAll(".rule-check").forEach((cb) => {
+          if (cb.checked) chosen.push(state.lastRules[Number(cb.dataset.idx)]);
+        });
+        const box = document.getElementById("blackbox-result");
+        box.innerHTML = "正在 2026 锁定黑箱中回测...";
+        const r2 = await fetch("/api/backtest2026", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ rules: chosen }),
+        });
+        const bb = await r2.json();
+        if (!r2.ok) {
+          box.innerHTML = `<span style="color:var(--bad);">${bb.error}</span>`;
+          return;
+        }
+        const rowHtml = (name, b, f) => `
+          <tr>
+            <td><strong>${name}</strong></td>
+            <td>${b.n} → <strong>${f.n}</strong> (${b.n ? ((f.n / b.n) * 100).toFixed(1) : 0}%)</td>
+            <td>${b.avg_ret}% → <strong class="${f.avg_ret >= b.avg_ret ? "pos" : "neg"}">${f.avg_ret}%</strong></td>
+            <td>${b.win_rate}% → <strong>${f.win_rate}%</strong></td>
+            <td>${b.big_loss_rate}% → <strong>${f.big_loss_rate}%</strong></td>
+            <td>${b.tp20_rate}% → <strong>${f.tp20_rate}%</strong></td>
+          </tr>
+        `;
+        box.innerHTML = `
+          <div class="box" style="background:#0f172a;border-color:#d97706;">
+            <div class="box-title"><span style="color:#fbbf24;">2026 黑箱成绩单（对比：旧规则基线 → 叠加你的新规则）</span></div>
+            <table>
+              <thead><tr><th>分组</th><th>笔数(保留率)</th><th>单笔均益</th><th>胜率</th><th>大面(&lt;=-8%)</th><th>摸+20%</th></tr></thead>
+              <tbody>
+                ${rowHtml("全部 A2+B2", bb.baseline, bb.filtered)}
+                ${rowHtml("引擎 A2", bb.by_engine.A2.baseline, bb.by_engine.A2.filtered)}
+                ${rowHtml("引擎 B2", bb.by_engine.B2.baseline, bb.by_engine.B2.filtered)}
+              </tbody>
+            </table>
+          </div>
+        `;
+      };
+    }
+
+    function wireEvents() {
+      document.querySelectorAll("#filter-engine .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("#filter-engine .pill-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.engineFilter = btn.dataset.val;
+          applyFilters();
+        };
+      });
+
+      document.querySelectorAll("#filter-gain .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("#filter-gain .pill-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.minGainFilter = Number(btn.dataset.val) || 0;
+          applyFilters();
+        };
+      });
+
+      document.querySelectorAll("#filter-outcome .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("#filter-outcome .pill-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.outcomeFilter = btn.dataset.val;
+          applyFilters();
+        };
+      });
+
+      document.querySelectorAll("#filter-sort .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("#filter-sort .pill-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.sortMode = btn.dataset.val;
+          if (state.sortMode === "random") buildShuffleMap();
+          applyFilters();
+        };
+      });
+
+      document.getElementById("btn-view-skipped").onclick = () => {
+        state.showSkippedOnly = !state.showSkippedOnly;
+        applyFilters({ keepCurrentId: false });
+      };
+
+      document.querySelectorAll("#mode-group .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("#mode-group .pill-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.viewMode = btn.dataset.mode;
+          state.clickMode = state.viewMode === "blind" ? "buy_sell" : "sell_only";
+          onCardSwitch({ fitChart: true });
+        };
+      });
+
+      document.querySelectorAll("#click-mode-group .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          state.clickMode = btn.dataset.cmode;
+          renderCurrent(false);
+        };
+      });
+
+      document.getElementById("btn-mask-code").onclick = (e) => {
+        state.hideCode = !state.hideCode;
+        e.target.textContent = state.hideCode ? "🔒 已隐藏代码" : "🔓 显示代码";
+        renderCurrent(false);
+      };
+
+      document.getElementById("btn-step-back").onclick = () => stepBars(-1);
+      document.getElementById("btn-step1").onclick = () => stepBars(1);
+      document.getElementById("btn-step5").onclick = () => stepBars(5);
+      document.getElementById("btn-quick-buy").onclick = quickBuy;
+      document.getElementById("btn-quick-sell").onclick = quickSell;
+      document.getElementById("btn-sell-here").onclick = () => markSellHere();
+      document.getElementById("btn-adopt-strategy").onclick = adoptStrategyPoints;
+      document.getElementById("btn-skip-card").onclick = toggleSkipCurrent;
+      document.getElementById("btn-dock-skip").onclick = toggleSkipCurrent;
+
+      document.getElementById("btn-reveal").onclick = () => {
+        const card = getCurrentCard();
+        if (!card) return;
+        state.revealIdx = card.bars.length - 1;
+        state.revealed = true;
+        renderCurrent(true);
+      };
+
+      // Indicator toolbar events
+      document.getElementById("ind-chips").onclick = (e) => {
+        const delId = e.target.dataset && e.target.dataset.del;
+        if (delId) {
+          state.indicators = state.indicators.filter((x) => x.id !== delId);
+          saveIndicators();
+          renderIndicatorBar();
+          renderCurrent(false);
+          return;
+        }
+        const chip = e.target.closest(".ind-chip");
+        if (!chip) return;
+        const ind = state.indicators.find((x) => x.id === chip.dataset.id);
+        if (ind) {
+          ind.visible = !ind.visible;
+          saveIndicators();
+          renderIndicatorBar();
+          renderCurrent(false);
+        }
+      };
+
+      document.querySelectorAll("#ind-type-group .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          document.querySelectorAll("#ind-type-group .pill-btn").forEach((b) => b.classList.remove("active"));
+          btn.classList.add("active");
+          state.newIndType = btn.dataset.type;
+        };
+      });
+
+      document.getElementById("btn-add-ind").onclick = () => {
+        addCustomIndicator(state.newIndType, document.getElementById("ind-period-input").value);
+      };
+
+      document.querySelectorAll("[data-preset]").forEach((btn) => {
+        btn.onclick = () => {
+          const [tp, pd] = btn.dataset.preset.split(":");
+          addCustomIndicator(tp, Number(pd));
+        };
+      });
+
+      document.getElementById("btn-reset-ind").onclick = () => {
+        state.indicators = DEFAULT_INDICATORS.map((x) => ({ ...x }));
+        saveIndicators();
+        renderIndicatorBar();
+        renderCurrent(false);
+        showToast("已恢复默认均线组");
+      };
+
+      document.querySelectorAll("#price-field-group .pill-btn").forEach((btn) => {
+        btn.onclick = () => {
+          const card = getCurrentCard();
+          if (!card) return;
+          const ann = getOrInitAnn(card.card_id);
+          ann.price_field = btn.dataset.field;
+          recomputeManualPrices(card, ann);
+          renderCurrent(false);
+          saveAnnotation(card.card_id);
+        };
+      });
+
+      document.getElementById("btn-clear-marks").onclick = () => {
+        const card = getCurrentCard();
+        if (!card) return;
+        const ann = getOrInitAnn(card.card_id);
+        ann.manual_buy_idx = null;
+        ann.manual_sell_idx = null;
+        ann.adopted_strategy = false;
+        ann.use_strategy_buy = false;
+        ann.sell_snapshot = null;
+        state.lastSelectedIdx = null;
+        recomputeManualPrices(card, ann);
+        renderCurrent(false);
+        saveAnnotation(card.card_id);
+      };
+
+      document.querySelectorAll("#attitude-row .att-btn").forEach((btn) => {
+        btn.onclick = () => {
+          const card = getCurrentCard();
+          if (!card) return;
+          const ann = getOrInitAnn(card.card_id);
+          ann.attitude = ann.attitude === btn.dataset.att ? "" : btn.dataset.att;
+          renderCurrent(false);
+          saveAnnotation(card.card_id);
+        };
+      });
+
+      document.getElementById("tags-wrap").onclick = (e) => {
+        const btn = e.target.closest(".tag-pill");
+        if (!btn) return;
+        const card = getCurrentCard();
+        if (!card) return;
+        const ann = getOrInitAnn(card.card_id);
+        const tag = btn.dataset.tag;
+        const set = new Set(ann.tags || []);
+        if (set.has(tag)) set.delete(tag); else set.add(tag);
+        ann.tags = Array.from(set);
+        renderCurrent(false);
+        saveAnnotation(card.card_id);
+      };
+
+      document.getElementById("note-input").addEventListener("input", (e) => {
+        const card = getCurrentCard();
+        if (!card) return;
+        const ann = getOrInitAnn(card.card_id);
+        ann.note = e.target.value;
+        clearTimeout(noteTimer);
+        noteTimer = setTimeout(() => saveAnnotation(card.card_id), 450);
+      });
+
+      document.getElementById("btn-prev").onclick = () => navigate(-1);
+      document.getElementById("btn-next").onclick = () => navigate(1);
+      document.getElementById("btn-next-unrev").onclick = jumpNextUnreviewed;
+      document.getElementById("btn-distill").onclick = openDistillModal;
+      document.getElementById("btn-close-modal").onclick = () => document.getElementById("distill-modal").classList.remove("open");
+
+      window.addEventListener("keydown", (e) => {
+        const activeTag = document.activeElement ? document.activeElement.tagName : "";
+        if (activeTag === "TEXTAREA" || activeTag === "INPUT") return;
+
+        const key = e.key;
+        if (key === "1") { document.querySelector('[data-att="good"]').click(); return; }
+        if (key === "2") { document.querySelector('[data-att="bad"]').click(); return; }
+        if (key === "3") { document.querySelector('[data-att="unsure"]').click(); return; }
+        if (key === "v" || key === "V") { markSellHere(); return; }
+        if (key === "c" || key === "C") { adoptStrategyPoints(); return; }
+        if (key === "x" || key === "X") { toggleSkipCurrent(); return; }
+
+        if (state.viewMode === "blind" && !state.revealed) {
+          if (key === " ") {
+            e.preventDefault();
+            stepBars(1);
+          } else if (key === "ArrowRight") {
+            e.preventDefault();
+            stepBars(e.shiftKey ? 5 : 1);
+          } else if (key === "d" || key === "D") {
+            stepBars(1);
+          } else if (key === "f" || key === "F") {
+            stepBars(5);
+          } else if (key === "ArrowLeft" || key === "a" || key === "A") {
+            e.preventDefault();
+            stepBars(-1);
+          } else if (key === "b" || key === "B") {
+            quickBuy();
+          } else if (key === "s" || key === "S") {
+            quickSell();
+          } else if (key === "Enter" || key === "r" || key === "R") {
+            e.preventDefault();
+            document.getElementById("btn-reveal").click();
+          } else if (key === "p" || key === "P" || key === "[") {
+            navigate(-1);
+          } else if (key === "n" || key === "N" || key === "]") {
+            navigate(1);
+          }
+          return;
+        }
+
+        if (key === "ArrowLeft" || key === "p" || key === "P" || key === "[") {
+          navigate(-1);
+        } else if (key === "ArrowRight" || key === "n" || key === "N" || key === "]") {
+          navigate(1);
+        }
+      });
+    }
+
+    initChart();
+    wireEvents();
+    loadInitialData();
+  </script>
+</body>
+</html>
