@@ -123,6 +123,7 @@ bigb_stock/
 ## 更多文档
 
 - [功能说明](docs/FEATURES.md) — 模块细节、公式 DSL 语法、CLI 与接口列表
+- [在线行情接口参考](docs/REALTIME_APIS.md) — 实测可用的免费实时/分钟线接口、限制与避坑说明
 - [部署与运维](docs/DEPLOYMENT.md) — 飞牛 NAS 完整安装步骤、定时任务、备份恢复与排错
 - [配置参考](docs/CONFIGURATION.md) — 各配置项说明与不同硬件/账号档位示例
 - [NAS 速查卡片](deploy/README_NAS.md) — 常用运维命令
