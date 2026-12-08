@@ -17,9 +17,9 @@
  *     `#watch-group-bar`、`#watch-list`、`#stock-search-input`、`#tf-pills`、`#adj-pills`、`#preset-select`、
  *     `#active-ind-chips`、`#watch-edit-form`、`#ai-review-output`、`#save-case-form` 等。
  */
-import { api, escHtml, parseSymbol, showToast } from "./api.js";
-import { TerminalChartController } from "./chart.js";
-import { ChartDrawingLayer } from "./drawings.js";
+import { api, escHtml, parseSymbol, showToast } from "./api.js?v=20261208c";
+import { TerminalChartController } from "./chart.js?v=20261208c";
+import { ChartDrawingLayer } from "./drawings.js?v=20261208c";
 
 /**
  * 零外部依赖的 XSS 安全行内 Markdown 渲染（先全量 HTML 转义再替换安全标签）。
@@ -1297,7 +1297,8 @@ export class TerminalView {
     }
     const color = CHIP_PALETTE[this.instances.length % CHIP_PALETTE.length];
     const pane = ["BOLL", "MA", "EMA"].includes(tpl) ? "main" : "sub";
-    const id = `${tpl.toLowerCase()}_${Date.now().toString(36).slice(-5)}`;
+    const seq = (this._instSeq = (this._instSeq || 0) + 1);
+    const id = `${tpl.toLowerCase()}_${Date.now().toString(36).slice(-5)}_${seq}`;
     this.instances.push({
       instance_id: id,
       template_id: tpl,

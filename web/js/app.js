@@ -14,12 +14,12 @@
  *     `#login-form`、`#login-password`、`#login-device`、`#login-error`、`#btn-auth-toggle`、
  *     `#nav-health-dot`、`#nav-status-text`、`#nav-tier-badge`。
  */
-import { api, getToken, onAuthRequired, setToken, showToast } from "./api.js";
-import { CasesView } from "./cases.js";
-import { DslLabView } from "./dsl_lab.js";
-import { SentimentView } from "./sentiment.js";
-import { SystemView } from "./system.js";
-import { TerminalView } from "./terminal.js";
+import { api, getToken, onAuthRequired, setToken, showToast } from "./api.js?v=20261208c";
+import { CasesView } from "./cases.js?v=20261208c";
+import { DslLabView } from "./dsl_lab.js?v=20261208c";
+import { SentimentView } from "./sentiment.js?v=20261208c";
+import { SystemView } from "./system.js?v=20261208c";
+import { TerminalView } from "./terminal.js?v=20261208c";
 
 /**
  * Web 终端主应用根控制器（单例，在 DOMContentLoaded 时实例化并启动）。

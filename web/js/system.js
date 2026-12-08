@@ -18,7 +18,7 @@
  *     `#wx-qr-display`、`#sys-ths-status`、`#ths-cookie-input`、`#watch-import-json`、
  *     `#watch-import-diff-out`、`#btn-watch-import-apply` 及对应操作按钮。
  */
-import { api, escHtml, showToast } from "./api.js";
+import { api, escHtml, showToast } from "./api.js?v=20261208c";
 
 /**
  * 系统管理与外部通道同步视图控制器。

@@ -12,7 +12,7 @@
  *   - DOM：`#sentiment-date-input`、`#btn-sentiment-refresh`、`#sentiment-kpi-strip`、
  *     `#tbl-limit-ladder`、`#tbl-limit-broken`、`#tbl-theme-sector`、`#tbl-lhb-detail`。
  */
-import { api, escHtml, parseSymbol, showToast } from "./api.js";
+import { api, escHtml, parseSymbol, showToast } from "./api.js?v=20261208c";
 
 /**
  * 通用行情湖表格渲染器：自动嗅探首行列名（隐藏冗余 `raw_json` 列），最多展示前 `maxCols` 列，

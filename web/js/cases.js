@@ -14,8 +14,8 @@
  *     `#case-compare-symbol`、`#case-detail-title`、`#cmp-cur-label`、`#cmp-case-label`、
  *     `#cmp-chart-current`、`#cmp-chart-case`、`#case-diff-table-wrap` 及对应操作按钮。
  */
-import { api, escHtml, parseSymbol, showToast } from "./api.js";
-import { TerminalChartController } from "./chart.js";
+import { api, escHtml, parseSymbol, showToast } from "./api.js?v=20261208c";
+import { TerminalChartController } from "./chart.js?v=20261208c";
 
 /**
  * 格式化对比表中的数值字段，缺失或非数字值统一回退为 `"N/A"`。

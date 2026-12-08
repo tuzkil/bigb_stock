@@ -15,8 +15,8 @@
  *     `#dsl-alert-tf`、`#dsl-translate-src`、`#dsl-run-meta`、`#dsl-chart-main`、`#dsl-chart-subpanes`、
  *     `#dsl-signals-table`、`#dsl-saved-list` 及 `[data-dsl-sample]` 等交互控件。
  */
-import { api, escHtml, parseSymbol, showToast } from "./api.js";
-import { TerminalChartController } from "./chart.js";
+import { api, escHtml, parseSymbol, showToast } from "./api.js?v=20261208c";
+import { TerminalChartController } from "./chart.js?v=20261208c";
 
 /** 内置教学与快速试跑 DSL 示例模板（均通过后端安全 AST 白名单校验） */
 const DSL_SAMPLES = {

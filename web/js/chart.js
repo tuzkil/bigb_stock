@@ -351,9 +351,12 @@ export class TerminalChartController {
     // 5. 自选水平参考价位线（买区下沿/上沿、突破价、硬止损）
     this.setWatchLines(watchItem);
 
-    // 6. 时间轴联动副图（最多渲染前 3 个副图，防止纵深过长挤压主图可视区域）
+    // 6. 时间轴联动副图：先过滤掉用户已隐藏的副图再取前 4 个，避免隐藏的旧副图把新叠加的副图（如 L2_FLOW）挤掉
     if (this.subEl && indicators && Array.isArray(indicators.panes) && indicators.panes.length) {
-      this._renderSubpanes(times, indicators.panes.slice(0, 3), width, isIntraday);
+      const visiblePanes = indicators.panes.filter((p) => p && p.visible !== false);
+      if (visiblePanes.length) {
+        this._renderSubpanes(times, visiblePanes.slice(0, 4), width, isIntraday);
+      }
     }
 
     // 全量历史较长时默认聚焦最新约 160 根保持 K 线清晰，向左拖拽/滚轮缩放即可无缝回看全部历史
@@ -447,11 +450,27 @@ export class TerminalChartController {
       let cIdx = 0;
       let renderedAny = false;
       const pParams = pane.params || {};
+      let firstValidTime = null;
+      let lastValidTime = null;
       for (const key of keys) {
         const arr = Array.isArray(seriesObj) ? seriesObj : seriesObj[key];
         const { data: pts, count: validCnt } = extractSubpaneSeries(times, arr);
         if (!validCnt) continue;
         renderedAny = true;
+        if (firstValidTime === null) {
+          for (const pt of pts) {
+            if (pt.value !== undefined) {
+              firstValidTime = pt.time;
+              break;
+            }
+          }
+          for (let j = pts.length - 1; j >= 0; j--) {
+            if (pts[j].value !== undefined) {
+              lastValidTime = pts[j].time;
+              break;
+            }
+          }
+        }
         const isHist = (pane.style && pane.style.kind === "histogram") || isHistKey(key);
         if (isHist) {
           const hs = subChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
@@ -504,6 +523,9 @@ export class TerminalChartController {
           });
           ls.setData(pts);
         }
+      }
+      if (renderedAny && String(pane.template_id || "").toUpperCase() === "L2_FLOW" && firstValidTime && lastValidTime) {
+        lbl.textContent = `${lbl.textContent} · L2覆盖 ${firstValidTime} ~ ${lastValidTime}`;
       }
       if (!renderedAny) {
         if (times.length) {
