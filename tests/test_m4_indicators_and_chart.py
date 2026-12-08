@@ -749,7 +749,40 @@ def test_http_intraday_parsers_l2_flow_alert_and_l2_bar_1m_bridge(tmp_path: Path
     png = render_pro_chart_png(bars, code="000006", exchange="SZ", name="深振业A", indicator_result=res_l2)
     assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 5000
 
-    # 4. bars_service bridges l2_daily_micro into 1D bars AND l2_bar_1m for historical replay / offline fallback
+    # 3b. L2_FLOW quiet base accumulation markers: T3 (吸筹 cyan) & T4 (强吸 gold) + cooldown guard
+    def _make_base_bars(act_high: float) -> list[dict[str, Any]]:
+        out_b: list[dict[str, Any]] = []
+        for i in range(48):
+            px = 12.0 - i * 0.2 if i < 10 else 10.0 + (i % 3) * 0.04
+            out_b.append(
+                {
+                    "trade_date": f"202504{i + 1:02d}",
+                    "time": f"2025-04-{i + 1:02d}",
+                    "open": round(px - 0.05, 4),
+                    "high": round(px + 0.08, 4),
+                    "low": round(px - 0.08, 4),
+                    "close": round(px, 4),
+                    "vol": 60000.0,
+                    "amount_yuan": 6e7,
+                    "l2_total_amount_yuan": 6e7,
+                    "l2_total_large_net_yuan": 1.2e6,
+                    "l2_total_large_net_ratio": 0.02,
+                    "l2_active_buy_ratio": act_high if i >= 20 else 0.48,
+                }
+            )
+        return out_b
+
+    t3_res = compute_indicators(_make_base_bars(0.525), [IndicatorInstance("l2_t3", "L2_FLOW", {"short": 5, "long": 20})])
+    t3_buys = [m for m in t3_res["markers"] if m["direction"] == "BUY"]
+    assert len(t3_buys) == 2 and (t3_buys[1]["index"] - t3_buys[0]["index"]) >= 12
+    assert t3_buys[0]["position"] == "belowBar" and t3_buys[0]["color"] == "#22d3ee" and "吸筹" in t3_buys[0]["text"]
+
+    t4_res = compute_indicators(_make_base_bars(0.56), [IndicatorInstance("l2_t4", "L2_FLOW", {"short": 5, "long": 20})])
+    t4_buys = [m for m in t4_res["markers"] if m["direction"] == "BUY"]
+    assert len(t4_buys) == 2 and (t4_buys[1]["index"] - t4_buys[0]["index"]) >= 12
+    assert t4_buys[0]["position"] == "belowBar" and t4_buys[0]["color"] == "#fbbf24" and "强吸" in t4_buys[0]["text"]
+
+    # 4. bars_service bridges l2_daily_micro (incl. l2_active_buy_ratio) into 1D bars AND l2_bar_1m for replay
     raw_dir = tmp_path / "data" / "raw"
     td = "20251014"
     write_parquet_atomic(
@@ -762,7 +795,7 @@ def test_http_intraday_parsers_l2_flow_alert_and_l2_bar_1m_bridge(tmp_path: Path
     )
     write_parquet_atomic(
         raw_dir / "l2_daily_micro" / f"date={td}" / "data.parquet",
-        [{"code": "000006", "exchange": "SZ", "trade_date": td, "l2_total_amount_yuan": 32.63e8, "l2_total_large_net_yuan": -5.48e8, "l2_large_net_ratio": -0.068, "l2_passive_large_net_ratio": -0.10, "l2_total_large_net_ratio": -0.168, "l2_large_vs_large_ratio": 0.24}],
+        [{"code": "000006", "exchange": "SZ", "trade_date": td, "l2_total_amount_yuan": 32.63e8, "l2_total_large_net_yuan": -5.48e8, "l2_large_net_ratio": -0.068, "l2_passive_large_net_ratio": -0.10, "l2_total_large_net_ratio": -0.168, "l2_large_vs_large_ratio": 0.24, "l2_active_buy_ratio": 0.535}],
     )
     write_parquet_atomic(
         raw_dir / "l2_bar_1m" / f"date={td}" / "data.parquet",
@@ -787,6 +820,7 @@ def test_http_intraday_parsers_l2_flow_alert_and_l2_bar_1m_bridge(tmp_path: Path
     assert d_all["count"] == 2
     assert d_all["bars"][0]["trade_date"] == "20220104"
     assert d_all["bars"][1]["trade_date"] == td and d_all["bars"][1]["l2_total_large_net_ratio"] == -0.168
+    assert d_all["bars"][1]["l2_active_buy_ratio"] == 0.535
 
     def _boom(c: str, e: str, n: int) -> list[dict[str, Any]]:
         raise RuntimeError("offline")

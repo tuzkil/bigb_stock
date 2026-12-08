@@ -341,6 +341,7 @@ def resample_daily_bars(
                 "l2_active_ratio": _to_float(row.get("l2_large_net_ratio")),
                 "l2_passive_ratio": _to_float(row.get("l2_passive_large_net_ratio")),
                 "l2_vs_ratio": _to_float(row.get("l2_large_vs_large_ratio")),
+                "l2_active_buy_ratio": _to_float(row.get("l2_active_buy_ratio")),
             }
         )
         prev_adj_close = cl
@@ -433,6 +434,8 @@ def resample_daily_bars(
                     rec_out["l2_passive_large_net_ratio"] = round(float(b0["l2_passive_ratio"]), 6)
                 if b0.get("l2_vs_ratio") is not None:
                     rec_out["l2_large_vs_large_ratio"] = round(float(b0["l2_vs_ratio"]), 6)
+                if b0.get("l2_active_buy_ratio") is not None:
+                    rec_out["l2_active_buy_ratio"] = round(float(b0["l2_active_buy_ratio"]), 6)
             else:
                 l2_amt_sum = sum(float(b["l2_amt"]) for b in l2_days if b.get("l2_amt") is not None)
                 l2_net_sum = sum(float(b["l2_net"]) for b in l2_days if b.get("l2_net") is not None)
@@ -440,6 +443,9 @@ def resample_daily_bars(
                     rec_out["l2_total_amount_yuan"] = round(l2_amt_sum, 2)
                     rec_out["l2_total_large_net_yuan"] = round(l2_net_sum, 2)
                     rec_out["l2_total_large_net_ratio"] = round(l2_net_sum / l2_amt_sum, 6)
+                act_vals = [float(b["l2_active_buy_ratio"]) for b in l2_days if b.get("l2_active_buy_ratio") is not None]
+                if act_vals:
+                    rec_out["l2_active_buy_ratio"] = round(sum(act_vals) / len(act_vals), 6)
         out.append(rec_out)
         prev_out_close = cl
 

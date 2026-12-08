@@ -200,6 +200,7 @@ def _load_daily_merged_cached(
                 "l2_passive_large_net_ratio",
                 "l2_total_large_net_ratio",
                 "l2_large_vs_large_ratio",
+                "l2_active_buy_ratio",
             ],
         )
     except Exception:
