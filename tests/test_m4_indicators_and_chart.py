@@ -663,3 +663,122 @@ def test_intraday_eastmoney_fallback_watchlist_1m_store_native_freq_and_daily_lr
     r_d = load_resampled_bars(reader, code="002439", exchange="SZ", tf="1D", adj="raw", limit=60)
     assert r_m["count"] == 1 and r_w["count"] == 1 and r_d["count"] == 4
     assert load_calls["n"] == 1
+
+
+def test_http_intraday_parsers_l2_flow_alert_and_l2_bar_1m_bridge(tmp_path: Path) -> None:
+    from bigb_stock.api.bars_service import clear_daily_bars_cache, load_resampled_bars
+    from bigb_stock.core.pit_reader import PointInTimeReader
+    from bigb_stock.indicators.tdx_intraday import (
+        _normalize_em_kline,
+        _normalize_kaipanla_trend,
+        _normalize_sina_kline,
+        _normalize_tencent_mkline,
+    )
+    from bigb_stock.ingest.storage import write_parquet_atomic
+
+    # 1. Verify live-verified HTTP intraday normalizers (Tencent O-C-H-L, Sina shares->hands, Kaipanla 1m, EM close=0 guard)
+    tc = _normalize_tencent_mkline(["202612071045", "12.09", "12.11", "12.12", "12.08", "4781.00", {}, "0.25"])
+    assert tc is not None and tc["datetime"] == "2026-12-07 10:45"
+    assert tc["open"] == 12.09 and tc["close"] == 12.11 and tc["high"] == 12.12 and tc["low"] == 12.08 and tc["vol"] == 4781.0
+    assert _normalize_tencent_mkline(["202612070931", "12.15", "0.0", "12.15", "12.15", "100"]) is None
+
+    sn = _normalize_sina_kline({"day": "2026-12-07 10:40:00", "open": "12.08", "high": "12.11", "low": "12.07", "close": "12.09", "volume": "179900"})
+    assert sn is not None and sn["datetime"] == "2026-12-07 10:40" and sn["vol"] == 1799.0
+
+    kp = _normalize_kaipanla_trend("20261207", [["09:30", 12.15, 12.15, 8365, 0], ["09:31", 12.10, 12.14, 24251, 2]])
+    assert len(kp) == 2 and kp[1]["datetime"] == "2026-12-07 09:31" and kp[1]["open"] == 12.15 and kp[1]["close"] == 12.10
+
+    assert _normalize_em_kline("2026-12-07 09:31,12.15,0.0,12.15,12.15,8365,10163475.0,0") is None
+
+    # 2. HTTP-primary cascade: Tencent -> Sina -> Kaipanla
+    prov = TdxIntradayProvider(
+        tencent_fetcher=lambda c, e, f, n: [tc] if f == "5m" else [],
+        sina_fetcher=lambda c, e, f, n: [sn] if f == "15m" else [],
+        kaipanla_fetcher=lambda c, e, f, n: kp if f == "1m" else [],
+        enable_baostock_fallback=False,
+    )
+    assert prov.fetch_bars("000001", "SZ", freq="5m", count=10)[0]["source"] == "tencent"
+    assert prov.fetch_bars("000001", "SZ", freq="15m", count=10)[0]["source"] == "sina"
+    assert prov.fetch_bars("000001", "SZ", freq="1m", count=10)[0]["source"] == "kaipanla"
+
+    # 3. L2_FLOW indicator: daily_net + 5d/20d cumulative + high-vol distribution marker + PNG render
+    assert "L2_FLOW" in {t["template_id"] for t in list_builtin_templates()}
+    bars: list[dict[str, Any]] = []
+    for i in range(25):
+        td = f"202510{i + 1:02d}"
+        # Rally +35% over 20 bars, normal amount=1e8; bar 24 surges 3x volume with heavy net outflow (-12%)
+        px = 10.0 * (1.0 + i * 0.018)
+        amt = 3.0e8 if i == 24 else 1.0e8
+        net_ratio = -0.12 if i == 24 else (-0.05 if i >= 20 else 0.04)
+        bars.append(
+            {
+                "trade_date": td,
+                "time": f"2025-10-{i + 1:02d}",
+                "open": round(px * 0.99, 2),
+                "high": round(px * 1.02, 2),
+                "low": round(px * 0.98, 2),
+                "close": round(px, 2),
+                "vol": 100000.0,
+                "amount_yuan": amt,
+                "l2_total_amount_yuan": amt,
+                "l2_total_large_net_yuan": amt * net_ratio,
+                "l2_total_large_net_ratio": net_ratio,
+            }
+        )
+    res_l2 = compute_indicators(
+        bars,
+        [IndicatorInstance("l2_1", "L2_FLOW", {"short": 5, "long": 20})],
+    )
+    assert len(res_l2["panes"]) == 1
+    pane = res_l2["panes"][0]
+    assert pane["label"] == "L2_FLOW(5,20)"
+    assert pane["series"]["daily_net"][-1] == -12.0
+    assert pane["series"]["cum_short"][-1] is not None and pane["series"]["cum_short"][-1] < -6.0
+    assert pane["series"]["cum_long"][-1] is not None
+    assert len(res_l2["markers"]) == 1
+    assert res_l2["markers"][0]["index"] == 24 and "派发" in res_l2["markers"][0]["text"]
+
+    # Hidden L2_FLOW emits no markers
+    res_hidden = compute_indicators(
+        bars,
+        [IndicatorInstance("l2_1", "L2_FLOW", {"short": 5, "long": 20}, visible=False)],
+    )
+    assert res_hidden["markers"] == []
+
+    # PNG rendering with L2_FLOW subpane + distribution marker succeeds
+    png = render_pro_chart_png(bars, code="000006", exchange="SZ", name="深振业A", indicator_result=res_l2)
+    assert png.startswith(b"\x89PNG\r\n\x1a\n") and len(png) > 5000
+
+    # 4. bars_service bridges l2_daily_micro into 1D bars AND l2_bar_1m for historical replay / offline fallback
+    raw_dir = tmp_path / "data" / "raw"
+    td = "20251014"
+    write_parquet_atomic(
+        raw_dir / "daily_kline" / f"date={td}" / "data.parquet",
+        [{"code": "000006", "exchange": "SZ", "asset_type": "stock", "trade_date": td, "open": 13.2, "high": 14.1, "low": 13.0, "close": 13.79, "pre_close": 13.13, "vol": 2400000.0, "amount_yuan": 32.63e8}],
+    )
+    write_parquet_atomic(
+        raw_dir / "adj_factor" / f"date={td}" / "data.parquet",
+        [{"code": "000006", "exchange": "SZ", "trade_date": td, "adj_factor": 1.0}],
+    )
+    write_parquet_atomic(
+        raw_dir / "l2_daily_micro" / f"date={td}" / "data.parquet",
+        [{"code": "000006", "exchange": "SZ", "trade_date": td, "l2_total_amount_yuan": 32.63e8, "l2_total_large_net_yuan": -5.48e8, "l2_large_net_ratio": -0.068, "l2_passive_large_net_ratio": -0.10, "l2_total_large_net_ratio": -0.168, "l2_large_vs_large_ratio": 0.24}],
+    )
+    write_parquet_atomic(
+        raw_dir / "l2_bar_1m" / f"date={td}" / "data.parquet",
+        [
+            {"code": "000006", "exchange": "SZ", "trade_date": td, "minute": "09:31", "open": 13.2, "high": 13.4, "low": 13.1, "close": 13.35, "vol": 500000, "amount_yuan": 6650000.0},
+            {"code": "000006", "exchange": "SZ", "trade_date": td, "minute": "09:32", "open": 13.35, "high": 13.5, "low": 13.3, "close": 13.45, "vol": 400000, "amount_yuan": 5360000.0},
+        ],
+    )
+
+    clear_daily_bars_cache()
+    reader = PointInTimeReader(raw_dir)
+    d1 = load_resampled_bars(reader, code="000006", exchange="SZ", tf="1D", adj="qfq", limit=30)
+    assert d1["count"] == 1 and d1["bars"][0]["l2_total_large_net_ratio"] == -0.168
+
+    def _boom(c: str, e: str, n: int) -> list[dict[str, Any]]:
+        raise RuntimeError("offline")
+
+    m1 = load_resampled_bars(reader, code="000006", exchange="SZ", tf="1m", adj="qfq", limit=60, as_of_date=td, intraday_provider=_boom)
+    assert m1["count"] == 2 and m1["data_source"] == "l2_bar_1m" and m1["bars"][0]["vol"] == 5000.0

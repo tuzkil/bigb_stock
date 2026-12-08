@@ -19,6 +19,20 @@ from bigb_stock.core.contracts import QuoteTick
 from bigb_stock.markets import TZ_SHANGHAI, CNAStockMarket
 
 
+def _safe_float(val: Any, default: float = 0.0) -> float:
+    """安全转换东财数值字段，防止停牌或集合竞价返回 ``"-"`` 时抛出 ``ValueError`` 导致整批崩溃。"""
+    if val is None:
+        return default
+    s = str(val).strip()
+    if not s or s == "-":
+        return default
+    try:
+        f = float(s)
+        return default if f != f else f
+    except (TypeError, ValueError):
+        return default
+
+
 def parse_eastmoney_quotes(payload: dict[str, Any], ts_iso: str | None = None) -> list[QuoteTick]:
     """解析东方财富 ``ulist`` 批量快照响应，独立纯函数便于单测覆盖。
 
@@ -51,7 +65,7 @@ def parse_eastmoney_quotes(payload: dict[str, Any], ts_iso: str | None = None) -
             symbol = mkt.normalize_symbol(raw_code)
         except ValueError:
             continue
-        last = float(item.get("f2") or 0.0)
+        last = _safe_float(item.get("f2"), 0.0)
         if last <= 0:
             continue
         ticks.append(
@@ -60,13 +74,13 @@ def parse_eastmoney_quotes(payload: dict[str, Any], ts_iso: str | None = None) -
                 symbol=symbol,
                 timestamp=now_iso,
                 last_price=last,
-                open_price=float(item.get("f17") or last),
-                high_price=float(item.get("f15") or last),
-                low_price=float(item.get("f16") or last),
-                pre_close=float(item.get("f18") or last),
-                volume=float(item.get("f5") or 0.0) * 100.0,  # 手 -> 股
-                amount=float(item.get("f6") or 0.0),  # 元
-                vol_ratio=float(item.get("f10") or 1.0),
+                open_price=_safe_float(item.get("f17"), last) or last,
+                high_price=_safe_float(item.get("f15"), last) or last,
+                low_price=_safe_float(item.get("f16"), last) or last,
+                pre_close=_safe_float(item.get("f18"), last) or last,
+                volume=_safe_float(item.get("f5"), 0.0) * 100.0,  # 手 -> 股
+                amount=_safe_float(item.get("f6"), 0.0),  # 元
+                vol_ratio=_safe_float(item.get("f10"), 1.0) or 1.0,
                 source="eastmoney",
             )
         )
@@ -102,10 +116,14 @@ class EastmoneyPollAdapter:
             "fields": "f2,f5,f6,f10,f12,f13,f15,f16,f17,f18",
             "secids": secids,
         }
-        client = self._client or httpx.AsyncClient(timeout=5.0)
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Referer": "https://quote.eastmoney.com/",
+        }
+        client = self._client or httpx.AsyncClient(timeout=5.0, headers=headers)
         close_after = self._client is None
         try:
-            resp = await client.get(self.URL, params=params)
+            resp = await client.get(self.URL, params=params, headers=headers)
             resp.raise_for_status()
             return parse_eastmoney_quotes(resp.json())
         finally:

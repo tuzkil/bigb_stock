@@ -151,7 +151,8 @@ def test_config_loaders_secrets_isolation_and_calendar(tmp_path: Path, monkeypat
     assert src.tushare_tier in {"pro", "free"}
     assert src.batch_routing["daily_kline"] == "tushare"
     assert src.batch_routing["hist_st_flags"] == "baostock"
-    assert src.realtime_primary == "eastmoney"
+    assert src.realtime_primary == "tencent"
+    assert src.realtime_fallback == "sina"
 
     monkeypatch.setenv("BIGB_TUSHARE_TIER", "free")
     assert load_sources_config(root / "config" / "sources.example.toml", home=tmp_path).tushare_tier == "free"

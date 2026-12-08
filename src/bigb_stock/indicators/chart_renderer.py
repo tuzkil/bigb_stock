@@ -437,7 +437,35 @@ def render_pro_chart_png(
                     ax_main.axhline(tgt, color="#ce93d8", linestyle="-.", linewidth=0.9, alpha=0.72, zorder=5)
                     plotted_mags += 1
 
-    # 5. 绘制副图多实例指标（MACD/ATR%/HV/BBW/AMP/TR/TRF）
+    # 4c. 绘制指标层产出的信号标记（如 L2_FLOW 高位放量派发红标）
+    ind_markers = (indicator_result or {}).get("markers") or []
+    for mk in ind_markers:
+        if not isinstance(mk, Mapping):
+            continue
+        raw_idx = mk.get("index")
+        if not isinstance(raw_idx, int):
+            continue
+        vi = raw_idx - start_idx
+        if 0 <= vi < n_show:
+            mk_color = str(mk.get("color") or "#ff5252")
+            mk_text = str(mk.get("text") or mk.get("label") or "")
+            is_above = str(mk.get("position") or "aboveBar") == "aboveBar"
+            y_pos = highs[vi] * 1.012 if is_above else lows[vi] * 0.988
+            ax_main.scatter(vi, y_pos, marker="v" if is_above else "^", color=mk_color, s=34, zorder=8)
+            if mk_text:
+                ax_main.text(
+                    vi,
+                    highs[vi] * 1.022 if is_above else lows[vi] * 0.978,
+                    mk_text,
+                    color=mk_color,
+                    fontsize=7.2,
+                    ha="center",
+                    va="bottom" if is_above else "top",
+                    fontweight="bold",
+                    zorder=8,
+                )
+
+    # 5. 绘制副图多实例指标（MACD/L2_FLOW/ATR%/HV/BBW/AMP/TR/TRF）
     for ax_sub, pane_obj in zip(sub_axes, visible_panes, strict=True):
         style = pane_obj.get("style") or {}
         color = str(style.get("color") or "#26c6da")
@@ -447,17 +475,25 @@ def render_pro_chart_png(
         ls = _LS_MAP.get(raw_ls, "-")
         label = str(pane_obj.get("label") or pane_obj.get("instance_id") or "")
         series = pane_obj.get("series") or {}
-        is_macd = str(pane_obj.get("template_id") or "").upper() == "MACD" or "hist" in series
-        if is_macd:
+        tpl_upper = str(pane_obj.get("template_id") or "").upper()
+        is_macd = tpl_upper == "MACD" or "hist" in series
+        is_l2_flow = tpl_upper == "L2_FLOW" or "daily_net" in series
+        if is_macd or is_l2_flow:
             ax_sub.axhline(0.0, color=_GRID_COLOR, linestyle="--", linewidth=0.7, zorder=1)
-            if "hist" in series:
-                h_sliced = _slice_series(series["hist"], start_idx, n_show)
+            hist_key = "daily_net" if is_l2_flow else "hist"
+            if hist_key in series:
+                h_sliced = _slice_series(series[hist_key], start_idx, n_show)
                 hx = [i for i in xs if h_sliced[i] is not None]
                 if hx:
                     hy = [float(h_sliced[i]) for i in hx]
                     hcolors = [_UP_COLOR if v >= 0 else _DOWN_COLOR for v in hy]
-                    ax_sub.bar(hx, hy, width=0.58, color=hcolors, alpha=0.72, zorder=2)
-            for key, default_lc in (("dif", "#ffb300"), ("dea", "#4fc3f7")):
+                    ax_sub.bar(hx, hy, width=0.58, color=hcolors, alpha=0.68, zorder=2)
+            line_pairs = (
+                (("cum_short", "#ffb300"), ("cum_long", "#4fc3f7"))
+                if is_l2_flow
+                else (("dif", "#ffb300"), ("dea", "#4fc3f7"))
+            )
+            for key, default_lc in line_pairs:
                 if key in series:
                     sliced = _slice_series(series[key], start_idx, n_show)
                     valid_x = [i for i in xs if sliced[i] is not None]

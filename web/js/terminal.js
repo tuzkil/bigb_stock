@@ -276,6 +276,9 @@ function fmtInstanceLabel(inst) {
   if (inst.template_id === "MACD") {
     return `MACD(${p.fast ?? 12},${p.slow ?? 26},${p.signal ?? 9})`;
   }
+  if (inst.template_id === "L2_FLOW") {
+    return `L2_FLOW(${p.short ?? 5},${p.long ?? 20})`;
+  }
   if ((inst.template_id === "MA" || inst.template_id === "EMA") && Array.isArray(p.lengths) && p.lengths.length) {
     return `${inst.template_id}(${p.lengths.join(",")})`;
   }
@@ -289,6 +292,7 @@ const IND_PARAM_PRESETS = {
   MA: { val: "5,10,20,60", ph: "多周期如 5,10,20,60" },
   EMA: { val: "12,26,55", ph: "多周期如 12,26,55" },
   MACD: { val: "12,26,9", ph: "快,慢,信号 如 12,26,9" },
+  L2_FLOW: { val: "5,20", ph: "短窗,长窗 如 5,20" },
   BOLL: { val: "20,2.0", ph: "周期,倍数 如 20,2.0" },
   BBW: { val: "20,2.0", ph: "周期,倍数 如 20,2.0" },
   ATR: { val: "14", ph: "周期如 14" },
@@ -299,6 +303,7 @@ const IND_PARAM_PRESETS = {
 /** 将实例当前参数序列化为可编辑短字符串（供弹窗修改参数回填）。 */
 function paramsToEditText(tpl, params = {}) {
   if (tpl === "MACD") return `${params.fast ?? 12},${params.slow ?? 26},${params.signal ?? 9}`;
+  if (tpl === "L2_FLOW") return `${params.short ?? 5},${params.long ?? 20}`;
   if (tpl === "BOLL" || tpl === "BBW") return `${params.length ?? 20},${params.mult ?? 2.0}`;
   if ((tpl === "MA" || tpl === "EMA") && Array.isArray(params.lengths) && params.lengths.length) {
     return params.lengths.join(",");
@@ -327,6 +332,11 @@ function parseIndicatorParams(tpl, rawText) {
     const slow = Math.max(fast + 1, Math.round(nums[1] || 26));
     const signal = Math.max(2, Math.round(nums[2] || 9));
     return { fast, slow, signal };
+  }
+  if (tpl === "L2_FLOW") {
+    const shortWin = Math.max(2, Math.round(nums[0] || 5));
+    const longWin = Math.max(shortWin + 1, Math.round(nums[1] || 20));
+    return { short: shortWin, long: longWin };
   }
   if (tpl === "BOLL" || tpl === "BBW") {
     const length = Math.max(2, Math.round(nums[0] || 20));
@@ -1013,7 +1023,9 @@ export class TerminalView {
     const reqSeq = (this._chartReqSeq = (this._chartReqSeq || 0) + 1);
     this._setChartStatus(`正在加载 ${code}.${exchange} · ${reqTf} K 线...`, { loading: true });
     try {
-      const barRes = await api.getBars(exchange, code, { tf: reqTf, adj: reqAdj, limit: 240 });
+      // 日线及以上加载近 500 根（约 2 年，便于直接回看 L2 历史净吸筹与派发标记），分钟线保持 240 根
+      const barLimit = /m$/.test(reqTf) ? 240 : 500;
+      const barRes = await api.getBars(exchange, code, { tf: reqTf, adj: reqAdj, limit: barLimit });
       // 若期间用户已切到新标的或新周期，直接丢弃过期响应防画面闪烁串台
       if (reqSeq !== this._chartReqSeq) return;
       this.lastBars = barRes.bars || [];
@@ -1191,6 +1203,11 @@ export class TerminalView {
       items.push(
         { key: "dif", label: "DIF 快线", value: liveColors.dif || savedColors.dif || "#f59e0b" },
         { key: "dea", label: "DEA 慢线", value: liveColors.dea || savedColors.dea || "#38bdf8" }
+      );
+    } else if (tpl === "L2_FLOW") {
+      items.push(
+        { key: "cum_short", label: `${params.short ?? 5}日累计线`, value: liveColors.cum_short || savedColors.cum_short || "#f59e0b" },
+        { key: "cum_long", label: `${params.long ?? 20}日拥挤线`, value: liveColors.cum_long || savedColors.cum_long || "#38bdf8" }
       );
     } else if (tpl === "BOLL") {
       items.push(

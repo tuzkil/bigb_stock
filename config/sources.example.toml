@@ -25,8 +25,8 @@ l2_archive = "l2_local"
 l2_archive_dir = "data/l2_archives"
 
 [realtime_routing]
-primary = "eastmoney"
-fallback = "tdx"
+primary = "tencent"
+fallback = "sina"
 poll_interval_sec = 3.0
 
 [plugins.shortline_feed]

@@ -10,13 +10,19 @@
 
 from bigb_stock.monitor.adapters.eastmoney import EastmoneyPollAdapter, parse_eastmoney_quotes
 from bigb_stock.monitor.adapters.qmt_client import QMTBridgeAdapter
+from bigb_stock.monitor.adapters.sina import SinaPollAdapter, parse_sina_quotes
 from bigb_stock.monitor.adapters.tdx import TdxPollAdapter
+from bigb_stock.monitor.adapters.tencent import TencentPollAdapter, parse_tencent_quotes
 from bigb_stock.monitor.adapters.tv_webhook import TradingViewWebhookHandler
 
 __all__ = [
     "EastmoneyPollAdapter",
     "QMTBridgeAdapter",
+    "SinaPollAdapter",
     "TdxPollAdapter",
+    "TencentPollAdapter",
     "TradingViewWebhookHandler",
     "parse_eastmoney_quotes",
+    "parse_sina_quotes",
+    "parse_tencent_quotes",
 ]

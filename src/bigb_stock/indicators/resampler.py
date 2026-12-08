@@ -335,6 +335,12 @@ def resample_daily_bars(
                 "amount_yuan": amt_yuan,
                 "tr": tr,
                 "trf": trf,
+                "l2_amt": _to_float(row.get("l2_total_amount_yuan")),
+                "l2_net": _to_float(row.get("l2_total_large_net_yuan")),
+                "l2_net_ratio": _to_float(row.get("l2_total_large_net_ratio")),
+                "l2_active_ratio": _to_float(row.get("l2_large_net_ratio")),
+                "l2_passive_ratio": _to_float(row.get("l2_passive_large_net_ratio")),
+                "l2_vs_ratio": _to_float(row.get("l2_large_vs_large_ratio")),
             }
         )
         prev_adj_close = cl
@@ -392,27 +398,49 @@ def resample_daily_bars(
         pct_chg = round((cl / pc - 1.0) * 100.0, 4) if pc > 0 else 0.0
         amp_pct = round((hi - lo) / pc * 100.0, 4) if pc > 0 else 0.0
 
-        out.append(
-            {
-                "trade_date": td,
-                "start_date": first["trade_date"],
-                "time": f"{td[:4]}-{td[4:6]}-{td[6:8]}",
-                "open": round(op, 4),
-                "high": round(hi, 4),
-                "low": round(lo, 4),
-                "close": round(cl, 4),
-                "pre_close": round(pc, 4),
-                "vol": round(vol_sum, 4),
-                "amount_yuan": round(amt_sum, 2),
-                "pct_chg": pct_chg,
-                "amplitude_pct": amp_pct,
-                "turnover_rate": tr_out,
-                "turnover_rate_f": trf_out,
-                "bar_count": len(bucket),
-                "timeframe": parsed.canonical,
-                "adj": adj_mode,
-            }
-        )
+        rec_out: dict[str, Any] = {
+            "trade_date": td,
+            "start_date": first["trade_date"],
+            "time": f"{td[:4]}-{td[4:6]}-{td[6:8]}",
+            "open": round(op, 4),
+            "high": round(hi, 4),
+            "low": round(lo, 4),
+            "close": round(cl, 4),
+            "pre_close": round(pc, 4),
+            "vol": round(vol_sum, 4),
+            "amount_yuan": round(amt_sum, 2),
+            "pct_chg": pct_chg,
+            "amplitude_pct": amp_pct,
+            "turnover_rate": tr_out,
+            "turnover_rate_f": trf_out,
+            "bar_count": len(bucket),
+            "timeframe": parsed.canonical,
+            "adj": adj_mode,
+        }
+        l2_days = [b for b in bucket if b.get("l2_net_ratio") is not None or b.get("l2_amt") is not None]
+        if l2_days:
+            if len(bucket) == 1:
+                b0 = bucket[0]
+                if b0.get("l2_amt") is not None:
+                    rec_out["l2_total_amount_yuan"] = round(float(b0["l2_amt"]), 2)
+                if b0.get("l2_net") is not None:
+                    rec_out["l2_total_large_net_yuan"] = round(float(b0["l2_net"]), 2)
+                if b0.get("l2_net_ratio") is not None:
+                    rec_out["l2_total_large_net_ratio"] = round(float(b0["l2_net_ratio"]), 6)
+                if b0.get("l2_active_ratio") is not None:
+                    rec_out["l2_large_net_ratio"] = round(float(b0["l2_active_ratio"]), 6)
+                if b0.get("l2_passive_ratio") is not None:
+                    rec_out["l2_passive_large_net_ratio"] = round(float(b0["l2_passive_ratio"]), 6)
+                if b0.get("l2_vs_ratio") is not None:
+                    rec_out["l2_large_vs_large_ratio"] = round(float(b0["l2_vs_ratio"]), 6)
+            else:
+                l2_amt_sum = sum(float(b["l2_amt"]) for b in l2_days if b.get("l2_amt") is not None)
+                l2_net_sum = sum(float(b["l2_net"]) for b in l2_days if b.get("l2_net") is not None)
+                if l2_amt_sum > 0:
+                    rec_out["l2_total_amount_yuan"] = round(l2_amt_sum, 2)
+                    rec_out["l2_total_large_net_yuan"] = round(l2_net_sum, 2)
+                    rec_out["l2_total_large_net_ratio"] = round(l2_net_sum / l2_amt_sum, 6)
+        out.append(rec_out)
         prev_out_close = cl
 
     return out

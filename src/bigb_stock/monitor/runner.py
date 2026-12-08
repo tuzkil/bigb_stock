@@ -26,7 +26,9 @@ from bigb_stock.markets import TZ_SHANGHAI, CNAStockMarket
 from bigb_stock.monitor.adapters import (
     EastmoneyPollAdapter,
     QMTBridgeAdapter,
+    SinaPollAdapter,
     TdxPollAdapter,
+    TencentPollAdapter,
     TradingViewWebhookHandler,
 )
 from bigb_stock.monitor.adapters.tv_webhook import start_tv_webhook_server
@@ -161,13 +163,18 @@ class MonitorRunner:
         )
 
         def _build_adapter(name: str) -> FeedAdapter:
-            """按源名称实例化对应实时行情适配器，QMT 需显式启用 nuc_bridge 否则自动降级至东财。"""
+            """按源名称实例化对应实时行情适配器（支持 tencent / sina / eastmoney / tdx / qmt）。"""
+            key = str(name or "tencent").strip().lower()
             nuc_cfg = getattr(cfg, "nuc_bridge", None)
-            if name == "qmt" and nuc_cfg is not None and getattr(nuc_cfg, "enabled", False):
+            if key == "qmt" and nuc_cfg is not None and getattr(nuc_cfg, "enabled", False):
                 return QMTBridgeAdapter(nuc_cfg, poll_interval_sec=min(1.5, cfg.poll_interval_sec))
-            if name == "tdx":
+            if key == "sina":
+                return SinaPollAdapter(poll_interval_sec=cfg.poll_interval_sec)
+            if key == "eastmoney":
+                return EastmoneyPollAdapter(poll_interval_sec=cfg.poll_interval_sec)
+            if key == "tdx":
                 return TdxPollAdapter(poll_interval_sec=cfg.poll_interval_sec)
-            return EastmoneyPollAdapter(poll_interval_sec=cfg.poll_interval_sec)
+            return TencentPollAdapter(poll_interval_sec=cfg.poll_interval_sec)
 
         primary = _build_adapter(src_cfg.realtime_primary)
         fallback = _build_adapter(src_cfg.realtime_fallback) if src_cfg.realtime_fallback != src_cfg.realtime_primary else None

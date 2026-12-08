@@ -47,7 +47,29 @@ _BAOSTOCK_FREQ_MAP: dict[str, str] = {
     "60m": "60",
 }
 
-# 东方财富 HTTPS 分钟 K 线接口（端口 443 几乎必通，严格使用 fqt=0 拉取不复权原价）
+# 腾讯多周期实时分钟 K 线（支持 1m/5m/15m/30m/60m，严格返回不复权原价，实盘直连高稳定）
+_TENCENT_MKLINE_URL = "https://ifzq.gtimg.cn/appstock/app/kline/mkline"
+_TENCENT_MKLINE_MAP: dict[str, str] = {
+    "1m": "m1",
+    "5m": "m5",
+    "15m": "m15",
+    "30m": "m30",
+    "60m": "m60",
+}
+
+# 新浪分钟 K 线（支持 5m/15m/30m/60m，不支持 1m，必须携带 Referer）
+_SINA_KLINE_URL = "https://money.finance.sina.com.cn/quotes_service/api/json_v2.php/CN_MarketData.getKLineData"
+_SINA_SCALE_MAP: dict[str, str] = {
+    "5m": "5",
+    "15m": "15",
+    "30m": "30",
+    "60m": "60",
+}
+
+# 开盘啦当日实时 1 分钟分时（作为 1m 备源）
+_KAIPANLA_LIVE_URL = "https://apphq.longhuvip.com/w1/api/index.php"
+
+# 东方财富 HTTPS 分钟 K 线接口（端口 443 兜底，严格使用 fqt=0 拉取不复权原价）
 _EM_KLINE_URL = "https://push2his.eastmoney.com/api/qt/stock/kline/get"
 _EM_KLT_MAP: dict[str, str] = {
     "1m": "1",
@@ -61,6 +83,7 @@ _EM_KLT_MAP: dict[str, str] = {
 TdxBarFetcher = Callable[[str, str, int, int], list[dict[str, Any]]]
 EastmoneyIntradayFetcher = Callable[[str, str, str, int], list[dict[str, Any]]]
 BaoStockIntradayFetcher = Callable[[str, str, str, str, str], list[dict[str, Any]]]
+HttpIntradayFetcher = Callable[[str, str, str, int], list[dict[str, Any]]]
 
 
 def _is_intraday_session(now_sh: datetime) -> bool:
@@ -69,6 +92,115 @@ def _is_intraday_session(now_sh: datetime) -> bool:
         return False
     t = now_sh.time()
     return dt_time(9, 15) <= t <= dt_time(15, 5)
+
+
+def _to_cn_prefix(code: str, exchange: str) -> str:
+    """将标准化代码与交易所转为腾讯/新浪通用前缀格式（``sh`` / ``sz`` / ``bj``）。"""
+    ex = exchange.upper()
+    if ex in {"SH", "CSI"}:
+        return f"sh{code}"
+    if ex == "BJ":
+        return f"bj{code}"
+    return f"sz{code}"
+
+
+def _normalize_tencent_mkline(item: Sequence[Any]) -> dict[str, Any] | None:
+    """解析腾讯 ``mkline`` 单条数组（注意其字段顺序为 ``[YYYYMMDDHHMM, open, close, high, low, vol(手)]``）。"""
+    if not isinstance(item, (list, tuple)) or len(item) < 6:
+        return None
+    raw_ts = str(item[0] or "").strip()
+    digits = "".join(ch for ch in raw_ts if ch.isdigit())
+    if len(digits) < 12:
+        return None
+    dt_str = f"{digits[0:4]}-{digits[4:6]}-{digits[6:8]} {digits[8:10]}:{digits[10:12]}"
+    try:
+        op = float(item[1])
+        cl = float(item[2])
+        hi = float(item[3])
+        lo = float(item[4])
+        vol = float(item[5])
+    except (TypeError, ValueError):
+        return None
+    if op <= 0 or cl <= 0 or hi <= 0 or lo <= 0:
+        return None
+    return {
+        "datetime": dt_str,
+        "open": op,
+        "high": hi,
+        "low": lo,
+        "close": cl,
+        "vol": max(0.0, vol),  # 腾讯 mkline 成交量单位为手
+        "amount": round(cl * max(0.0, vol) * 100.0, 2),
+        "source": "tencent",
+    }
+
+
+def _normalize_sina_kline(item: dict[str, Any]) -> dict[str, Any] | None:
+    """解析新浪 ``CN_MarketData.getKLineData`` 单条字典（成交量单位为股，换算为手）。"""
+    if not isinstance(item, dict):
+        return None
+    dt_str = str(item.get("day") or "").strip()[:16]
+    if len(dt_str) < 16:
+        return None
+    try:
+        op = float(item["open"])
+        hi = float(item["high"])
+        lo = float(item["low"])
+        cl = float(item["close"])
+        vol_shares = float(item.get("volume") or 0.0)
+    except (KeyError, TypeError, ValueError):
+        return None
+    if op <= 0 or cl <= 0 or hi <= 0 or lo <= 0:
+        return None
+    vol_hands = max(0.0, vol_shares) / 100.0
+    return {
+        "datetime": dt_str,
+        "open": op,
+        "high": hi,
+        "low": lo,
+        "close": cl,
+        "vol": vol_hands,
+        "amount": round(cl * max(0.0, vol_shares), 2),
+        "source": "sina",
+    }
+
+
+def _normalize_kaipanla_trend(day_str: str, items: Sequence[Any]) -> list[dict[str, Any]]:
+    """解析开盘啦 ``GetStockTrend`` 当日 1m 分时数组 ``[HH:MM, price, avg_px, vol(手), dir]``。"""
+    digits = "".join(ch for ch in str(day_str or "") if ch.isdigit())
+    if len(digits) < 8:
+        return []
+    ymd = f"{digits[0:4]}-{digits[4:6]}-{digits[6:8]}"
+    out: list[dict[str, Any]] = []
+    prev_px: float | None = None
+    for row in items:
+        if not isinstance(row, (list, tuple)) or len(row) < 4:
+            continue
+        hhmm = str(row[0] or "").strip()[:5]
+        if len(hhmm) != 5 or ":" not in hhmm:
+            continue
+        try:
+            px = float(row[1])
+            vol = float(row[3])
+        except (TypeError, ValueError):
+            continue
+        if px <= 0:
+            continue
+        op = prev_px if (prev_px is not None and prev_px > 0) else px
+        out.append(
+            {
+                "datetime": f"{ymd} {hhmm}",
+                "open": op,
+                "high": max(op, px),
+                "low": min(op, px),
+                "close": px,
+                "vol": max(0.0, vol),
+                "amount": round(px * max(0.0, vol) * 100.0, 2),
+                "source": "kaipanla",
+            }
+        )
+        prev_px = px
+    return out
 
 
 def _normalize_em_kline(raw_line: str) -> dict[str, Any] | None:
@@ -80,18 +212,27 @@ def _normalize_em_kline(raw_line: str) -> dict[str, Any] | None:
     if len(dt_str) < 16:
         return None
     try:
-        return {
-            "datetime": dt_str[:16],
-            "open": float(parts[1]),
-            "close": float(parts[2]),
-            "high": float(parts[3]),
-            "low": float(parts[4]),
-            "vol": float(parts[5]),
-            "amount": float(parts[6]),
-            "source": "eastmoney",
-        }
+        op = float(parts[1])
+        cl = float(parts[2])
+        hi = float(parts[3])
+        lo = float(parts[4])
+        vol = float(parts[5])
+        amt = float(parts[6])
     except (TypeError, ValueError):
         return None
+    # 过滤集合竞价阶段可能出现的 close=0.0 异常脏 K 线
+    if op <= 0 or cl <= 0 or hi <= 0 or lo <= 0:
+        return None
+    return {
+        "datetime": dt_str[:16],
+        "open": op,
+        "close": cl,
+        "high": hi,
+        "low": lo,
+        "vol": vol,
+        "amount": amt,
+        "source": "eastmoney",
+    }
 
 
 def _normalize_bs_bar(row: dict[str, Any]) -> dict[str, Any] | None:
@@ -142,15 +283,19 @@ class TdxIntradayProvider:
         host_probe_ttl_sec: float = 600.0,
         negative_host_probe_ttl_sec: float = 60.0,
         max_cache_entries: int = 256,
+        enable_http_primary: bool | None = None,
         enable_eastmoney_fallback: bool | None = None,
         enable_baostock_fallback: bool = True,
+        tencent_fetcher: HttpIntradayFetcher | None = None,
+        sina_fetcher: HttpIntradayFetcher | None = None,
+        kaipanla_fetcher: HttpIntradayFetcher | None = None,
         tdx_fetcher: TdxBarFetcher | None = None,
         eastmoney_fetcher: EastmoneyIntradayFetcher | None = None,
         baostock_fetcher: BaoStockIntradayFetcher | None = None,
         clock: Callable[[], float] | None = None,
         now_fn: Callable[[], datetime] | None = None,
     ) -> None:
-        """初始化通达信分钟线客户端与三层主备降级策略（TDX 并发优选 -> 东财 HTTPS -> BaoStock）。"""
+        """初始化分钟线客户端与多源降级策略（生产默认：腾讯 -> 新浪/开盘啦 -> TDX -> 东财 -> BaoStock）。"""
         self._hosts = tuple(hosts)
         self._timeout_sec = float(timeout_sec)
         self._intraday_ttl_sec = float(intraday_ttl_sec)
@@ -158,15 +303,31 @@ class TdxIntradayProvider:
         self._host_probe_ttl_sec = float(host_probe_ttl_sec)
         self._negative_host_probe_ttl_sec = float(negative_host_probe_ttl_sec)
         self._max_cache_entries = max(1, int(max_cache_entries))
-        # 若调用方仅注入了离线 TDX/BaoStock mock 而未显式开启东财，则不触碰真实外网
+
+        has_http_mock = (
+            tencent_fetcher is not None or sina_fetcher is not None or kaipanla_fetcher is not None
+        )
+        has_legacy_mock = (
+            tdx_fetcher is not None or eastmoney_fetcher is not None or baostock_fetcher is not None
+        )
+        # 生产默认（无离线测试桩注入时）优先走高稳定腾讯/新浪/开盘啦 HTTPS 通道；
+        # 仅注入传统 TDX/东财/BaoStock 测试桩时保持离线确定性路径不触碰外网。
+        if enable_http_primary is None:
+            self._enable_http_primary = has_http_mock or (not has_legacy_mock)
+        else:
+            self._enable_http_primary = bool(enable_http_primary)
+
         if enable_eastmoney_fallback is None:
             self._enable_eastmoney_fallback = (
                 eastmoney_fetcher is not None
-                or (tdx_fetcher is None and baostock_fetcher is None)
+                or (not has_http_mock and tdx_fetcher is None and baostock_fetcher is None)
             )
         else:
             self._enable_eastmoney_fallback = bool(enable_eastmoney_fallback)
         self._enable_baostock_fallback = bool(enable_baostock_fallback)
+        self._tencent_fetcher = tencent_fetcher
+        self._sina_fetcher = sina_fetcher
+        self._kaipanla_fetcher = kaipanla_fetcher
         self._tdx_fetcher = tdx_fetcher
         self._eastmoney_fetcher = eastmoney_fetcher
         self._baostock_fetcher = baostock_fetcher
@@ -257,6 +418,98 @@ class TdxIntradayProvider:
                 api.disconnect()
             except Exception:
                 pass
+
+    def _fetch_tencent_live(
+        self,
+        code: str,
+        exchange: str,
+        freq: str,
+        count: int,
+    ) -> list[dict[str, Any]]:
+        """通过腾讯 ``ifzq.gtimg.cn`` 拉取 1m/5m/15m/30m/60m 不复权原价分钟 K 线。"""
+        import httpx
+
+        mk_freq = _TENCENT_MKLINE_MAP.get(freq)
+        if mk_freq is None:
+            return []
+        sym = SymbolNormalizer.normalize(code, exchange=exchange)
+        prefixed = _to_cn_prefix(sym.code, sym.exchange)
+        req_len = max(10, min(int(count), 640))
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+        }
+        with httpx.Client(timeout=max(4.0, self._timeout_sec), headers=headers) as client:
+            resp = client.get(_TENCENT_MKLINE_URL, params={"param": f"{prefixed},{mk_freq},,{req_len}"})
+            resp.raise_for_status()
+            payload = resp.json()
+        node = ((payload.get("data") or {}).get(prefixed)) if isinstance(payload, dict) else None
+        raw_bars = node.get(mk_freq) if isinstance(node, dict) else None
+        if not isinstance(raw_bars, list):
+            return []
+        return [rec for item in raw_bars if (rec := _normalize_tencent_mkline(item)) is not None][-count:]
+
+    def _fetch_sina_live(
+        self,
+        code: str,
+        exchange: str,
+        freq: str,
+        count: int,
+    ) -> list[dict[str, Any]]:
+        """通过新浪 ``CN_MarketData.getKLineData`` 拉取 5m/15m/30m/60m 不复权分钟 K 线。"""
+        import httpx
+
+        scale = _SINA_SCALE_MAP.get(freq)
+        if scale is None:
+            return []
+        sym = SymbolNormalizer.normalize(code, exchange=exchange)
+        prefixed = _to_cn_prefix(sym.code, sym.exchange)
+        req_len = max(10, min(int(count), 1023))
+        headers = {
+            "User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36",
+            "Referer": "https://finance.sina.com.cn/",
+        }
+        with httpx.Client(timeout=max(4.0, self._timeout_sec), headers=headers) as client:
+            resp = client.get(
+                _SINA_KLINE_URL,
+                params={"symbol": prefixed, "scale": scale, "ma": "no", "datalen": str(req_len)},
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        if not isinstance(payload, list):
+            return []
+        return [rec for item in payload if (rec := _normalize_sina_kline(item)) is not None][-count:]
+
+    def _fetch_kaipanla_1m_live(
+        self,
+        code: str,
+        exchange: str,
+        count: int,
+    ) -> list[dict[str, Any]]:
+        """通过开盘啦 ``StockL2Data.GetStockTrend`` 拉取当日实时 1 分钟分时（作为 1m 备源）。"""
+        import httpx
+
+        sym = SymbolNormalizer.normalize(code, exchange=exchange)
+        headers = {
+            "User-Agent": "lhb/5.13.0.9 (com.kaipanla.www; build:0; iOS 16.6.0) Alamofire/4.9.1",
+            "Accept": "application/json, text/plain, */*",
+        }
+        with httpx.Client(timeout=max(4.0, self._timeout_sec), headers=headers) as client:
+            resp = client.post(
+                _KAIPANLA_LIVE_URL,
+                data={
+                    "c": "StockL2Data",
+                    "a": "GetStockTrend",
+                    "StockID": sym.code,
+                    "apiv": "w35",
+                    "PhoneOSNew": "1",
+                },
+            )
+            resp.raise_for_status()
+            payload = resp.json()
+        if not isinstance(payload, dict) or not isinstance(payload.get("trend"), list):
+            return []
+        day_str = str(payload.get("day") or self._now_fn().strftime("%Y%m%d"))
+        return _normalize_kaipanla_trend(day_str, payload["trend"])[-count:]
 
     def _fetch_eastmoney_live(
         self,
@@ -368,19 +621,62 @@ class TdxIntradayProvider:
                 return [dict(b) for b in cached[1]]
             self._misses += 1
 
-        # 2. 锁外执行通达信主源拉取，避免网络等待阻塞其他标的的缓存读取
+        # 2. 锁外执行多源拉取：生产环境优先腾讯 -> 新浪(5m+) / 开盘啦(1m) HTTPS 稳源，避免旧 TDX 节点超时
         bars: list[dict[str, Any]] = []
-        tdx_err: Exception | None = None
-        try:
-            if self._tdx_fetcher is not None:
-                bars = list(self._tdx_fetcher(sym.code, sym.exchange, category, req_count))
-            else:
-                bars = self._fetch_tdx_live(sym.code, sym.exchange, category, req_count)
-        except Exception as exc:
-            tdx_err = exc
-            logger.warning(f"TDX 分钟线拉取失败 {sym.full_code} ({freq_norm}): {exc}")
+        primary_err: Exception | None = None
 
-        # 3. 当 TDX 不可用或返回空时，优先切换东方财富 HTTPS 不复权分钟线（443 端口穿透性强，含 1m）
+        if self._enable_http_primary:
+            if freq_norm in _TENCENT_MKLINE_MAP:
+                try:
+                    if self._tencent_fetcher is not None:
+                        tc_rows = list(self._tencent_fetcher(sym.code, sym.exchange, freq_norm, req_count))
+                    else:
+                        tc_rows = self._fetch_tencent_live(sym.code, sym.exchange, freq_norm, req_count)
+                    if tc_rows:
+                        bars = tc_rows[-req_count:]
+                except Exception as exc:
+                    primary_err = exc
+                    logger.warning(f"腾讯分钟线拉取失败 {sym.full_code} ({freq_norm}): {exc}")
+
+            if not bars and freq_norm in _SINA_SCALE_MAP:
+                try:
+                    if self._sina_fetcher is not None:
+                        sn_rows = list(self._sina_fetcher(sym.code, sym.exchange, freq_norm, req_count))
+                    else:
+                        sn_rows = self._fetch_sina_live(sym.code, sym.exchange, freq_norm, req_count)
+                    if sn_rows:
+                        bars = sn_rows[-req_count:]
+                except Exception as exc:
+                    primary_err = primary_err or exc
+                    logger.warning(f"新浪分钟备源失败 {sym.full_code} ({freq_norm}): {exc}")
+
+            if not bars and freq_norm == "1m":
+                try:
+                    if self._kaipanla_fetcher is not None:
+                        kp_rows = list(self._kaipanla_fetcher(sym.code, sym.exchange, freq_norm, req_count))
+                    else:
+                        kp_rows = self._fetch_kaipanla_1m_live(sym.code, sym.exchange, req_count)
+                    if kp_rows:
+                        bars = kp_rows[-req_count:]
+                except Exception as exc:
+                    primary_err = primary_err or exc
+                    logger.warning(f"开盘啦 1m 分时备源失败 {sym.full_code}: {exc}")
+
+        # 3. 当 HTTP 主源未启用或全部无结果时，走通达信 pytdx 通道
+        tdx_err: Exception | None = None
+        if not bars:
+            try:
+                if self._tdx_fetcher is not None:
+                    bars = list(self._tdx_fetcher(sym.code, sym.exchange, category, req_count))
+                elif not self._enable_http_primary or (
+                    self._tencent_fetcher is None and self._sina_fetcher is None and self._kaipanla_fetcher is None
+                ):
+                    bars = self._fetch_tdx_live(sym.code, sym.exchange, category, req_count)
+            except Exception as exc:
+                tdx_err = exc
+                logger.warning(f"TDX 分钟线拉取失败 {sym.full_code} ({freq_norm}): {exc}")
+
+        # 4. 东方财富 HTTPS 兜底
         if not bars and self._enable_eastmoney_fallback and freq_norm in _EM_KLT_MAP:
             try:
                 if self._eastmoney_fetcher is not None:
@@ -392,7 +688,7 @@ class TdxIntradayProvider:
             except Exception as exc:
                 logger.warning(f"东财 HTTPS 分钟备源失败 {sym.full_code} ({freq_norm}): {exc}")
 
-        # 4. 当仍为空、或显式注入 1m 备源、或 5m-60m 需跨出 TDX 窗口拉取深度历史时自动回退 BaoStock
+        # 5. 当仍为空、或显式注入 1m 备源、或 5m-60m 需跨出短窗口拉取深度历史时自动回退 BaoStock
         need_bs = self._enable_baostock_fallback and (
             (not bars and freq_norm in _BAOSTOCK_FREQ_MAP)
             or (not bars and freq_norm == "1m" and self._baostock_fetcher is not None)
@@ -412,11 +708,13 @@ class TdxIntradayProvider:
                     bars = bs_rows[-req_count:]
             except Exception as exc:
                 logger.warning(f"BaoStock 分钟备源失败 {sym.full_code} ({bs_freq}): {exc}")
-                if not bars and tdx_err is not None:
-                    raise tdx_err from exc
+                err_to_raise = tdx_err or primary_err
+                if not bars and err_to_raise is not None:
+                    raise err_to_raise from exc
 
-        if not bars and tdx_err is not None:
-            raise tdx_err
+        err_to_raise = tdx_err or primary_err
+        if not bars and err_to_raise is not None:
+            raise err_to_raise
 
         # 5. 写回 LRU 缓存并执行容量淘汰，保护 NAS 容器内存水位
         with self._lock:

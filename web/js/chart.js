@@ -406,39 +406,68 @@ export class TerminalChartController {
 
       const seriesObj = pane.series || {};
       const rawKeys = Array.isArray(seriesObj) ? ["value"] : Object.keys(seriesObj);
-      // 柱状图（如 MACD 的 hist）优先绘在底层，DIF/DEA 折线绘在上层
-      const keys = rawKeys.slice().sort((a, b) => (a === "hist" ? -1 : b === "hist" ? 1 : 0));
+      // 柱状图（如 MACD 的 hist 或 L2_FLOW 的 daily_net）优先绘在底层，折线绘在上层
+      const isHistKey = (k) => k === "hist" || k === "daily_net";
+      const keys = rawKeys.slice().sort((a, b) => (isHistKey(a) ? -1 : isHistKey(b) ? 1 : 0));
       let cIdx = 0;
+      let renderedAny = false;
+      const pParams = pane.params || {};
       for (const key of keys) {
         const arr = Array.isArray(seriesObj) ? seriesObj : seriesObj[key];
         const pts = extractPointSeries(times, arr);
         if (!pts.length) continue;
-        const isHist = (pane.style && pane.style.kind === "histogram") || key === "hist";
+        renderedAny = true;
+        const isHist = (pane.style && pane.style.kind === "histogram") || isHistKey(key);
         if (isHist) {
           const hs = subChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
           hs.setData(
             pts.map((pt) => ({
               ...pt,
-              color: pt.value >= 0 ? "rgba(239, 83, 80, 0.75)" : "rgba(38, 166, 154, 0.75)",
+              color: pt.value >= 0 ? "rgba(239, 83, 80, 0.72)" : "rgba(38, 166, 154, 0.72)",
             }))
           );
+          if (key === "daily_net" || key === "hist") {
+            hs.createPriceLine({
+              price: 0,
+              color: "rgba(148, 163, 184, 0.35)",
+              lineWidth: 1,
+              lineStyle: 2,
+              axisLabelVisible: false,
+            });
+          }
         } else {
           const pStyle = pane.style || {};
           const pColors = pStyle.colors && typeof pStyle.colors === "object" ? pStyle.colors : {};
-          const fixedColor = key === "dif" ? "#f59e0b" : key === "dea" ? "#38bdf8" : null;
+          const fixedColor =
+            key === "dif" || key === "cum_short"
+              ? "#f59e0b"
+              : key === "dea" || key === "cum_long"
+                ? "#38bdf8"
+                : null;
           const color = pColors[key] || fixedColor || pStyle.color || OVERLAY_COLORS[(cIdx + 2) % OVERLAY_COLORS.length];
           const lw = Number(pStyle.lineWidth || pStyle.line_width || 1.5);
           const lsVal = resolveLineStyle(pStyle.lineStyle ?? pStyle.line_style, 0);
           cIdx++;
+          const lineTitle =
+            key === "dif" || key === "dea"
+              ? key.toUpperCase()
+              : key === "cum_short"
+                ? `${pParams.short ?? 5}D%`
+                : key === "cum_long"
+                  ? `${pParams.long ?? 20}D%`
+                  : "";
           const ls = subChart.addLineSeries({
             color,
             lineWidth: Math.max(1, Math.min(4, lw)),
             lineStyle: lsVal,
             priceLineVisible: false,
-            title: key === "dif" || key === "dea" ? key.toUpperCase() : "",
+            title: lineTitle,
           });
           ls.setData(pts);
         }
+      }
+      if (!renderedAny && String(pane.template_id || "").toUpperCase() === "L2_FLOW") {
+        lbl.textContent = `${lbl.textContent} · 当前视图暂无 L2 历史分区`;
       }
       subChart.timeScale().fitContent();
 

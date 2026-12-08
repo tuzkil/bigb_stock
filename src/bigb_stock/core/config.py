@@ -427,8 +427,8 @@ class SourcesConfig:
 
     tushare_tier: Literal["pro", "free"] = "pro"  # Tushare 积分档位（影响资金流与高阶表路由）
     batch_routing: dict[str, str] = field(default_factory=dict)  # 批处理表名 -> 数据源名称映射
-    realtime_primary: str = "eastmoney"  # 盘中实时行情主源
-    realtime_fallback: str = "tdx"  # 盘中实时行情兜底备源
+    realtime_primary: str = "tencent"  # 盘中实时行情主源（tencent / sina / eastmoney / tdx / qmt）
+    realtime_fallback: str = "sina"  # 盘中实时行情兜底备源
     poll_interval_sec: float = 3.0  # 实时源轮询周期（秒）
     plugins: dict[str, dict[str, Any]] = field(default_factory=dict)  # 第三方数据源插件配置块
     choice_enabled: bool = False  # 是否启用东方财富 Choice 终端数据接入
@@ -736,8 +736,8 @@ def load_sources_config(
         return SourcesConfig(
             tushare_tier=tier,
             batch_routing=default_routing,
-            realtime_primary=_lookup("BIGB_REALTIME_PRIMARY", secrets, "eastmoney"),
-            realtime_fallback=_lookup("BIGB_REALTIME_FALLBACK", secrets, "tdx"),
+            realtime_primary=_lookup("BIGB_REALTIME_PRIMARY", secrets, "tencent"),
+            realtime_fallback=_lookup("BIGB_REALTIME_FALLBACK", secrets, "sina"),
         )
 
     with open(cfg_file, "rb") as f:
@@ -766,8 +766,8 @@ def load_sources_config(
     return SourcesConfig(
         tushare_tier=resolved_tier,
         batch_routing=batch,
-        realtime_primary=_lookup("BIGB_REALTIME_PRIMARY", secrets, str(rt.get("primary", "eastmoney"))),
-        realtime_fallback=_lookup("BIGB_REALTIME_FALLBACK", secrets, str(rt.get("fallback", "tdx"))),
+        realtime_primary=_lookup("BIGB_REALTIME_PRIMARY", secrets, str(rt.get("primary", "tencent"))),
+        realtime_fallback=_lookup("BIGB_REALTIME_FALLBACK", secrets, str(rt.get("fallback", "sina"))),
         poll_interval_sec=float(rt.get("poll_interval_sec", 3.0)),
         plugins=plugins,
         choice_enabled=_lookup_bool("BIGB_CHOICE_ENABLED", secrets, bool(ch.get("enabled", False))),

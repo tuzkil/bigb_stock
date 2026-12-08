@@ -250,3 +250,77 @@ def test_monitor_trading_hours_auto_sleep(tmp_path: Path) -> None:
     )
     asyncio.run(runner.run_forever(max_cycles=2))
     assert called["stream"] == 0
+
+
+def test_tencent_sina_eastmoney_parsers_and_runner_default_adapters(tmp_path: Path) -> None:
+    from bigb_stock.core.config import SourcesConfig
+    from bigb_stock.monitor.adapters import (
+        SinaPollAdapter,
+        TencentPollAdapter,
+        parse_eastmoney_quotes,
+        parse_sina_quotes,
+        parse_tencent_quotes,
+    )
+
+    # 1. Tencent batch parser: SH + SZ + BJ + suspended dash safety + exact yuan amount
+    f_sz = ["0"] * 52
+    f_sz[1], f_sz[2], f_sz[3], f_sz[4], f_sz[5], f_sz[6] = "平安银行", "000001", "12.11", "12.19", "12.15", "511346"
+    f_sz[9], f_sz[19], f_sz[33], f_sz[34], f_sz[35], f_sz[37], f_sz[49] = (
+        "12.10",
+        "12.11",
+        "12.18",
+        "12.02",
+        "12.11/511346/617723111",
+        "61772",
+        "1.30",
+    )
+    f_bj = ["0"] * 52
+    f_bj[1], f_bj[2], f_bj[3], f_bj[4], f_bj[5], f_bj[6] = "艾融软件", "920799", "32.28", "34.05", "32.93", "55416"
+    f_bj[33], f_bj[34], f_bj[37] = "34.97", "32.09", "18390"
+    f_dead = ["0"] * 52
+    f_dead[3] = "-"
+
+    raw_tc = (
+        f'v_sz000001="{"~".join(f_sz)}";\n'
+        f'v_bj920799="{"~".join(f_bj)}";\n'
+        f'v_sh600000="{"~".join(f_dead)}";\n'
+    )
+    tc_ticks = parse_tencent_quotes(raw_tc, ts_iso="2026-12-07T10:41:00+08:00")
+    assert len(tc_ticks) == 2
+    assert tc_ticks[0].symbol == "000001.SZ" and tc_ticks[0].last_price == 12.11
+    assert tc_ticks[0].volume == 51134600.0 and tc_ticks[0].amount == 617723111.0
+    assert tc_ticks[0].bid1 == 12.10 and tc_ticks[0].ask1 == 12.11 and tc_ticks[0].vol_ratio == 1.30
+    assert tc_ticks[1].symbol == "920799.BJ" and tc_ticks[1].amount == 183900000.0
+
+    # 2. Sina batch parser: SH + BJ + empty suspended line
+    raw_sina = (
+        'var hq_str_sz000001="平安银行,12.150,12.190,12.110,12.180,12.020,12.100,12.110,51423734,621224029.810";\n'
+        'var hq_str_bj920799="艾融软件,32.930,34.050,32.270,34.970,32.090,32.270,32.400,5541623,183905731.250";\n'
+        'var hq_str_sh600000="";\n'
+    )
+    sn_ticks = parse_sina_quotes(raw_sina, ts_iso="2026-12-07T10:41:00+08:00")
+    assert len(sn_ticks) == 2
+    assert sn_ticks[0].symbol == "000001.SZ" and sn_ticks[0].volume == 51423734.0 and sn_ticks[0].source == "sina"
+    assert sn_ticks[1].symbol == "920799.BJ" and sn_ticks[1].last_price == 32.27
+
+    # 3. Eastmoney dash "-" tolerance (must NOT raise ValueError on suspended/pre-auction items)
+    em_ticks = parse_eastmoney_quotes(
+        {
+            "data": {
+                "diff": [
+                    {"f12": "000001", "f13": 0, "f2": "-", "f17": "-", "f18": 12.19, "f5": "-", "f6": "-", "f10": "-"},
+                    {"f12": "600519", "f13": 1, "f2": 1524.0, "f17": 1518.0, "f15": 1525.0, "f16": 1507.5, "f18": 1513.0, "f5": 16946, "f6": 2571210843.0, "f10": "-"},
+                ]
+            }
+        }
+    )
+    assert len(em_ticks) == 1 and em_ticks[0].symbol == "600519.SH" and em_ticks[0].vol_ratio == 1.0
+
+    # 4. MonitorRunner.from_configs wires Tencent primary + Sina fallback by default
+    runner = MonitorRunner.from_configs(
+        AppConfig(workspace_dir=tmp_path),
+        SourcesConfig(),
+        NotificationRouter(fallback_console=ConsoleChannel()),
+    )
+    assert isinstance(runner.primary, TencentPollAdapter)
+    assert isinstance(runner.fallback, SinaPollAdapter)

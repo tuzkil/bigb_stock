@@ -178,6 +178,31 @@ def _load_daily_merged_cached(
     else:
         merged = bars_pl.sort("trade_date")
 
+    # 按需左连接日频 L2 微结构表（仅在行情湖已落盘 l2_daily_micro 时生效，缺失自动忽略）
+    try:
+        l2_pl = reader.load_optional_table_up_to(
+            "l2_daily_micro",
+            as_of_date=end_td,
+            start_date=start_td,
+            symbols=[(code, exchange)],
+            columns=[
+                "code",
+                "exchange",
+                "trade_date",
+                "l2_total_amount_yuan",
+                "l2_total_large_net_yuan",
+                "l2_large_net_ratio",
+                "l2_passive_large_net_ratio",
+                "l2_total_large_net_ratio",
+                "l2_large_vs_large_ratio",
+            ],
+        )
+    except Exception:
+        l2_pl = None
+
+    if l2_pl is not None and not l2_pl.is_empty():
+        merged = merged.join(l2_pl, on=["code", "exchange", "trade_date"], how="left").sort("trade_date")
+
     rows = merged.to_dicts()
     with _DAILY_CACHE_LOCK:
         _DAILY_MERGED_CACHE[cache_key] = (start_td, rows)
@@ -185,6 +210,63 @@ def _load_daily_merged_cached(
         while len(_DAILY_MERGED_CACHE) > _DAILY_CACHE_MAX:
             _DAILY_MERGED_CACHE.popitem(last=False)
     return rows
+
+
+def _load_l2_bar_1m_bars(
+    reader: PointInTimeReader,
+    code: str,
+    exchange: str,
+    *,
+    up_to_date: str | None = None,
+    max_days: int = 25,
+) -> list[dict[str, Any]]:
+    """从本地 ``data/raw/l2_bar_1m/`` 按交易日裁剪窗口读取单股 1 分钟线（严格限定读取天数控制内存）。"""
+    dates = list_partition_dates(reader.raw_dir, "l2_bar_1m")
+    if not dates:
+        return []
+    if up_to_date:
+        cap = up_to_date.replace("-", "")[:8]
+        dates = [d for d in dates if d <= cap]
+    if not dates:
+        return []
+    window_dates = dates[-max(1, min(int(max_days), 40)) :]
+    try:
+        df = reader.load_optional_table_up_to(
+            "l2_bar_1m",
+            as_of_date=window_dates[-1],
+            start_date=window_dates[0],
+            symbols=[(code, exchange)],
+            columns=["trade_date", "minute", "open", "high", "low", "close", "vol", "amount_yuan"],
+        )
+    except Exception as exc:
+        logger.debug(f"读取本地 l2_bar_1m 失败 ({code}.{exchange}): {exc}")
+        return []
+    if df is None or df.is_empty():
+        return []
+    out: list[dict[str, Any]] = []
+    for row in df.sort(["trade_date", "minute"]).iter_rows(named=True):
+        td = str(row.get("trade_date") or "").replace("-", "")[:8]
+        mm = str(row.get("minute") or "").strip()[:5]
+        if len(td) != 8 or len(mm) != 5:
+            continue
+        cl = float(row.get("close") or 0.0)
+        if cl <= 0:
+            continue
+        # l2_bar_1m 中 vol 单位为股，换算为手以对齐 resampler.resample_intraday_bars(vol_unit="hand")
+        vol_hands = float(row.get("vol") or 0.0) / 100.0
+        out.append(
+            {
+                "datetime": f"{td[:4]}-{td[4:6]}-{td[6:8]} {mm}",
+                "open": float(row.get("open") or cl),
+                "high": float(row.get("high") or cl),
+                "low": float(row.get("low") or cl),
+                "close": cl,
+                "vol": vol_hands,
+                "amount": float(row.get("amount_yuan") or 0.0),
+                "source": "l2_bar_1m",
+            }
+        )
+    return out
 
 
 def _extract_minute_date_bounds(minute_bars: list[dict[str, Any]]) -> tuple[str | None, str | None]:
@@ -329,22 +411,62 @@ def load_resampled_bars(
             except Exception as exc:
                 logger.debug(f"实时分钟增量拼接失败，降级返回本地沉淀 1m ({sym.full_code}): {exc}")
     else:
-        if intraday_provider is not None:
-            # 对 5m/15m/30m/60m（及 5 的倍数周期）直接请求原生分钟频率，大幅提速并延长历史窗口
-            if hasattr(intraday_provider, "fetch_bars"):
-                if parsed.step in _NATIVE_INTRADAY_STEPS:
-                    native_freq = _NATIVE_INTRADAY_STEPS[parsed.step]
-                    native_cnt = min(max(limit_clamped + 40, 120), 1600)
-                    raw_minute_bars = list(intraday_provider.fetch_bars(sym.code, sym.exchange, freq=native_freq, count=native_cnt))
-                elif parsed.step > 5 and parsed.step % 5 == 0:
-                    need_5m = min(max(limit_clamped * (parsed.step // 5) + 48, 240), 2400)
-                    raw_minute_bars = list(intraday_provider.fetch_bars(sym.code, sym.exchange, freq="5m", count=need_5m))
+        l2_days_needed = max(5, min(need_1m // 240 + 2, 30))
+        if as_of_date is not None:
+            # 历史回溯模式优先读本地 8 年全市场 l2_bar_1m 底仓（毫秒级离线复盘任意股票）
+            l2_hist = _load_l2_bar_1m_bars(
+                reader,
+                sym.code,
+                sym.exchange,
+                up_to_date=end_td,
+                max_days=l2_days_needed,
+            )
+            if l2_hist:
+                raw_minute_bars = l2_hist
+                data_source = "l2_bar_1m"
+
+        if not raw_minute_bars:
+            live_err: Exception | None = None
+            try:
+                if intraday_provider is not None:
+                    # 对 5m/15m/30m/60m（及 5 的倍数周期）直接请求原生分钟频率，大幅提速并延长历史窗口
+                    if hasattr(intraday_provider, "fetch_bars"):
+                        if parsed.step in _NATIVE_INTRADAY_STEPS:
+                            native_freq = _NATIVE_INTRADAY_STEPS[parsed.step]
+                            native_cnt = min(max(limit_clamped + 40, 120), 1600)
+                            raw_minute_bars = list(
+                                intraday_provider.fetch_bars(sym.code, sym.exchange, freq=native_freq, count=native_cnt)
+                            )
+                        elif parsed.step > 5 and parsed.step % 5 == 0:
+                            need_5m = min(max(limit_clamped * (parsed.step // 5) + 48, 240), 2400)
+                            raw_minute_bars = list(
+                                intraday_provider.fetch_bars(sym.code, sym.exchange, freq="5m", count=need_5m)
+                            )
+                        else:
+                            raw_minute_bars = list(
+                                intraday_provider.fetch_bars(sym.code, sym.exchange, freq="1m", count=need_1m)
+                            )
+                    else:
+                        raw_minute_bars = list(intraday_provider(sym.code, sym.exchange, need_1m))
                 else:
-                    raw_minute_bars = list(intraday_provider.fetch_bars(sym.code, sym.exchange, freq="1m", count=need_1m))
-            else:
-                raw_minute_bars = list(intraday_provider(sym.code, sym.exchange, need_1m))
-        else:
-            raw_minute_bars = fetch_tdx_1m_bars(sym.code, sym.exchange, count=need_1m)
+                    raw_minute_bars = fetch_tdx_1m_bars(sym.code, sym.exchange, count=need_1m)
+            except Exception as exc:
+                live_err = exc
+
+            if not raw_minute_bars:
+                # 在线分钟源全部不可用时，优雅降级读取本地 l2_bar_1m（避免前端空白报错）
+                l2_fb = _load_l2_bar_1m_bars(
+                    reader,
+                    sym.code,
+                    sym.exchange,
+                    up_to_date=end_td if as_of_date else None,
+                    max_days=l2_days_needed,
+                )
+                if l2_fb:
+                    raw_minute_bars = l2_fb
+                    data_source = "l2_bar_1m"
+                elif live_err is not None:
+                    raise live_err
 
     if not raw_minute_bars:
         return {

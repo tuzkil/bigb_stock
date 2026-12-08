@@ -55,13 +55,16 @@ class TdxPollAdapter:
         from pytdx.hq import TdxHq_API  # type: ignore[import-not-found]
 
         req = [self._market.to_tdx(s) for s in symbols]
-        api = TdxHq_API()
-        # 顺序遍历候选主站，首个连通节点即生效
+        api = TdxHq_API(heartbeat=False, auto_retry=False)
+        # 顺序遍历候选主站并捕获单节点超时/网络异常，防止首个失效节点中断整个备选列表
         connected = False
         for host, port in self.hosts:
-            if api.connect(host, port):
-                connected = True
-                break
+            try:
+                if api.connect(host, port, time_out=2.0):
+                    connected = True
+                    break
+            except Exception:
+                continue
         if not connected:
             raise ConnectionError("unable to connect any TDX quote server")
         try:
