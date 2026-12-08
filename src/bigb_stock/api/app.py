@@ -322,12 +322,12 @@ def create_app(
         return FileResponse(
             index_file,
             media_type="text/html; charset=utf-8",
-            headers={"Cache-Control": "no-cache"},
+            headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
         )
 
     @app.get("/assets/{asset_path:path}", include_in_schema=False)
     def serve_web_asset(asset_path: str) -> FileResponse:
-        """安全托管 Web 终端静态资源（严格拦截 `..`、隐藏点文件及符号链接逃逸；业务 JS/CSS 启用 ETag 协商防旧缓存）。"""
+        """安全托管 Web 终端静态资源（严格拦截 `..`、隐藏点文件及符号链接逃逸；业务 JS/CSS 禁用强缓存防止 Safari 滞留旧版）。"""
         rel = Path(asset_path)
         if not asset_path or rel.is_absolute() or any(part in {"..", ""} or part.startswith(".") for part in rel.parts):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
@@ -335,8 +335,11 @@ def create_app(
         # 二次验证 resolve 后的真实路径仍严格位于 web 根目录内，防止软链穿越
         if not target.is_relative_to(resolved_web_dir) or not target.is_file():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
-        cache_ctrl = "public, max-age=86400" if rel.parts and rel.parts[0] == "vendor" else "no-cache"
-        return FileResponse(target, headers={"Cache-Control": cache_ctrl})
+        if rel.parts and rel.parts[0] == "vendor":
+            headers = {"Cache-Control": "public, max-age=86400"}
+        else:
+            headers = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
+        return FileResponse(target, headers=headers)
 
     # ------------------------------------------------------------------
     # 健康检查与 JWT / HttpOnly Cookie 认证
@@ -495,7 +498,7 @@ def create_app(
         code: str,
         tf: Annotated[str, Query()] = "1D",
         adj: Annotated[str, Query()] = "qfq",
-        limit: Annotated[int, Query(ge=1, le=5000)] = 300,
+        limit: Annotated[int, Query(ge=0, le=50000)] = 0,
         as_of_date: Annotated[str | None, Query()] = None,
     ) -> dict[str, Any]:
         """只读拉取指定标的任意周期（日/多日/周/月/分钟）动态因果复权 K 线。"""

@@ -144,7 +144,7 @@ export const api = {
     apiRequest(`/api/v1/stocks/${encodeURIComponent(exchange)}/${encodeURIComponent(code)}/profile`),
 
   // ---- 全颗粒度重采样 K 线与服务端暗色 PNG 出图 ----
-  getBars: (exchange, code, { tf = "1D", adj = "qfq", limit = 240, asOfDate = null } = {}) => {
+  getBars: (exchange, code, { tf = "1D", adj = "qfq", limit = 0, asOfDate = null } = {}) => {
     const qs = new URLSearchParams({ tf, adj, limit: String(limit) });
     if (asOfDate) qs.set("as_of_date", asOfDate);
     return apiRequest(`/api/v1/bars/${encodeURIComponent(exchange)}/${encodeURIComponent(code)}?${qs}`);

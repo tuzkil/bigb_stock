@@ -145,7 +145,7 @@ class IndicatorRunRequest(BaseModel):
     exchange: str | None = None
     tf: str = Field(default="1D", max_length=16)
     adj: str = Field(default="qfq", max_length=16)
-    limit: int = Field(default=300, ge=1, le=5000)
+    limit: int = Field(default=0, ge=0, le=50000)
     as_of_date: str | None = None
     preset: str | None = None
     instances: list[dict[str, Any]] | None = None

@@ -1023,9 +1023,8 @@ export class TerminalView {
     const reqSeq = (this._chartReqSeq = (this._chartReqSeq || 0) + 1);
     this._setChartStatus(`正在加载 ${code}.${exchange} · ${reqTf} K 线...`, { loading: true });
     try {
-      // 日线及以上加载近 500 根（约 2 年，便于直接回看 L2 历史净吸筹与派发标记），分钟线保持 240 根
-      const barLimit = /m$/.test(reqTf) ? 240 : 500;
-      const barRes = await api.getBars(exchange, code, { tf: reqTf, adj: reqAdj, limit: barLimit });
+      // 不写死根数上限：传 limit=0 按行情湖/接口实际可用全量历史拉取，拖拽向左即可无断档回看全部历史
+      const barRes = await api.getBars(exchange, code, { tf: reqTf, adj: reqAdj, limit: 0 });
       // 若期间用户已切到新标的或新周期，直接丢弃过期响应防画面闪烁串台
       if (reqSeq !== this._chartReqSeq) return;
       this.lastBars = barRes.bars || [];

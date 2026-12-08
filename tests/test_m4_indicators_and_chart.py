@@ -772,13 +772,24 @@ def test_http_intraday_parsers_l2_flow_alert_and_l2_bar_1m_bridge(tmp_path: Path
         ],
     )
 
+    write_parquet_atomic(
+        raw_dir / "daily_kline" / "date=20220104" / "data.parquet",
+        [{"code": "000006", "exchange": "SZ", "asset_type": "stock", "trade_date": "20220104", "open": 4.4, "high": 4.5, "low": 4.3, "close": 4.45, "pre_close": 4.4, "vol": 100000.0, "amount_yuan": 4.45e7}],
+    )
+    write_parquet_atomic(
+        raw_dir / "adj_factor" / "date=20220104" / "data.parquet",
+        [{"code": "000006", "exchange": "SZ", "trade_date": "20220104", "adj_factor": 1.0}],
+    )
     clear_daily_bars_cache()
     reader = PointInTimeReader(raw_dir)
-    d1 = load_resampled_bars(reader, code="000006", exchange="SZ", tf="1D", adj="qfq", limit=30)
-    assert d1["count"] == 1 and d1["bars"][0]["l2_total_large_net_ratio"] == -0.168
+    # limit=0 加载全量可用历史（跨多年不截断）
+    d_all = load_resampled_bars(reader, code="000006", exchange="SZ", tf="1D", adj="qfq", limit=0)
+    assert d_all["count"] == 2
+    assert d_all["bars"][0]["trade_date"] == "20220104"
+    assert d_all["bars"][1]["trade_date"] == td and d_all["bars"][1]["l2_total_large_net_ratio"] == -0.168
 
     def _boom(c: str, e: str, n: int) -> list[dict[str, Any]]:
         raise RuntimeError("offline")
 
-    m1 = load_resampled_bars(reader, code="000006", exchange="SZ", tf="1m", adj="qfq", limit=60, as_of_date=td, intraday_provider=_boom)
+    m1 = load_resampled_bars(reader, code="000006", exchange="SZ", tf="1m", adj="qfq", limit=0, as_of_date=td, intraday_provider=_boom)
     assert m1["count"] == 2 and m1["data_source"] == "l2_bar_1m" and m1["bars"][0]["vol"] == 5000.0

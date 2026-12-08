@@ -130,6 +130,27 @@ function extractPointSeries(times, values) {
 }
 
 /**
+ * 构造与主图 `times` 等长的副图序列：空洞位置保留 `{ time }` 占位（Lightweight Charts v4 WhitespaceData），
+ * 确保前导预热期或尾部缺失 L2 分区时，副图逻辑索引仍与主图 K 线 100% 像素级对齐。
+ */
+function extractSubpaneSeries(times, values) {
+  const data = [];
+  let count = 0;
+  if (!Array.isArray(times) || !Array.isArray(values)) return { data, count };
+  const len = Math.min(times.length, values.length);
+  for (let i = 0; i < len; i++) {
+    const val = values[i];
+    if (val !== null && val !== undefined && Number.isFinite(Number(val))) {
+      data.push({ time: times[i], value: Number(val) });
+      count++;
+    } else {
+      data.push({ time: times[i] });
+    }
+  }
+  return { data, count };
+}
+
+/**
  * 暗色交互 K 线图表控制器，管理主图、副图生命周期与事件联动。
  */
 export class TerminalChartController {
@@ -174,6 +195,7 @@ export class TerminalChartController {
     this.volSeries = null;
     this.overlaySeries = [];
     this.priceLines = [];
+    if (this.hudEl) this.hudEl.innerHTML = "";
   }
 
   /** 销毁全部副图图表实例并清空副图 DOM 容器。 */
@@ -334,7 +356,20 @@ export class TerminalChartController {
       this._renderSubpanes(times, indicators.panes.slice(0, 3), width, isIntraday);
     }
 
-    this.chart.timeScale().fitContent();
+    // 全量历史较长时默认聚焦最新约 160 根保持 K 线清晰，向左拖拽/滚轮缩放即可无缝回看全部历史
+    if (candleData.length > 180) {
+      const initRange = { from: candleData.length - 160, to: candleData.length + 5 };
+      this.chart.timeScale().setVisibleLogicalRange(initRange);
+      for (const sub of this.subCharts) {
+        try {
+          sub.chart.timeScale().setVisibleLogicalRange(initRange);
+        } catch {
+          // 忽略无数据副图时间轴同步异常
+        }
+      }
+    } else {
+      this.chart.timeScale().fitContent();
+    }
 
     // 7. 顶部十字光标 HUD 实时读数（默认展示最后一根 K 线，光标移出时自动恢复最新一根）
     if (this.lastBars.length) {
@@ -414,17 +449,21 @@ export class TerminalChartController {
       const pParams = pane.params || {};
       for (const key of keys) {
         const arr = Array.isArray(seriesObj) ? seriesObj : seriesObj[key];
-        const pts = extractPointSeries(times, arr);
-        if (!pts.length) continue;
+        const { data: pts, count: validCnt } = extractSubpaneSeries(times, arr);
+        if (!validCnt) continue;
         renderedAny = true;
         const isHist = (pane.style && pane.style.kind === "histogram") || isHistKey(key);
         if (isHist) {
           const hs = subChart.addHistogramSeries({ priceLineVisible: false, lastValueVisible: false });
           hs.setData(
-            pts.map((pt) => ({
-              ...pt,
-              color: pt.value >= 0 ? "rgba(239, 83, 80, 0.72)" : "rgba(38, 166, 154, 0.72)",
-            }))
+            pts.map((pt) =>
+              pt.value === undefined
+                ? pt
+                : {
+                    ...pt,
+                    color: pt.value >= 0 ? "rgba(239, 83, 80, 0.72)" : "rgba(38, 166, 154, 0.72)",
+                  }
+            )
           );
           if (key === "daily_net" || key === "hist") {
             hs.createPriceLine({
@@ -466,8 +505,14 @@ export class TerminalChartController {
           ls.setData(pts);
         }
       }
-      if (!renderedAny && String(pane.template_id || "").toUpperCase() === "L2_FLOW") {
-        lbl.textContent = `${lbl.textContent} · 当前视图暂无 L2 历史分区`;
+      if (!renderedAny) {
+        if (times.length) {
+          const anchor = subChart.addLineSeries({ visible: false, priceLineVisible: false, lastValueVisible: false });
+          anchor.setData(times.map((t) => ({ time: t })));
+        }
+        if (String(pane.template_id || "").toUpperCase() === "L2_FLOW") {
+          lbl.textContent = `${lbl.textContent} · 当前标的暂无 L2 历史分区`;
+        }
       }
       subChart.timeScale().fitContent();
 
@@ -477,6 +522,8 @@ export class TerminalChartController {
         this._syncingRange = true;
         try {
           subChart.timeScale().setVisibleLogicalRange(range);
+        } catch {
+          // 忽略空副图范围同步异常
         } finally {
           this._syncingRange = false;
         }

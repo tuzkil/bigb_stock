@@ -121,17 +121,18 @@ def _load_daily_merged_cached(
     *,
     code: str,
     exchange: str,
-    start_td: str,
+    start_td: str | None,
     end_td: str,
 ) -> list[dict[str, Any]]:
-    """按单股 LRU 缓存加载 ``[start_td, end_td]`` 合并日线（含 ``adj_factor`` 与 ``daily_basic``）。"""
+    """按单股 LRU 缓存加载 ``[start_td, end_td]`` 合并日线（``start_td=None`` 表示拉取截止 ``end_td`` 的全量可用历史）。"""
     cache_key = (str(reader.raw_dir.resolve()), code, exchange, end_td)
+    eff_start = start_td or ""
     with _DAILY_CACHE_LOCK:
         entry = _DAILY_MERGED_CACHE.get(cache_key)
-        if entry is not None and entry[0] <= start_td:
+        if entry is not None and entry[0] <= eff_start:
             _DAILY_MERGED_CACHE.move_to_end(cache_key)
             rows = entry[1]
-            return [r for r in rows if str(r.get("trade_date", "")) >= start_td]
+            return list(rows) if not eff_start else [r for r in rows if str(r.get("trade_date", "")) >= eff_start]
 
     bars_pl = reader.load_bars_up_to(
         as_of_date=end_td,
@@ -205,11 +206,11 @@ def _load_daily_merged_cached(
 
     rows = merged.to_dicts()
     with _DAILY_CACHE_LOCK:
-        _DAILY_MERGED_CACHE[cache_key] = (start_td, rows)
+        _DAILY_MERGED_CACHE[cache_key] = (eff_start, rows)
         _DAILY_MERGED_CACHE.move_to_end(cache_key)
         while len(_DAILY_MERGED_CACHE) > _DAILY_CACHE_MAX:
             _DAILY_MERGED_CACHE.popitem(last=False)
-    return rows
+    return list(rows)
 
 
 def _load_l2_bar_1m_bars(
@@ -292,7 +293,7 @@ def load_resampled_bars(
     exchange: str,
     tf: str = "1D",
     adj: str = "qfq",
-    limit: int = 300,
+    limit: int | None = 0,
     as_of_date: str | None = None,
     intraday_provider: IntradayBarProvider | None = None,
 ) -> dict[str, Any]:
@@ -304,7 +305,7 @@ def load_resampled_bars(
         exchange: 交易所代码（SH/SZ/BJ/CSI/SI）。
         tf: 目标周期字符串（如 1D/3D/1W/1M/5m/8m/15m/30m/60m）。
         adj: 复权口径（`qfq` 动态前复权 / `hfq` 后复权 / `raw` 不复权）。
-        limit: 返回 K 线根数上限（内部钳制在 `[1, 5000]`）。
+        limit: 返回 K 线根数上限；传入 `0` 或 `None` 表示有多少拉多少（全量可用历史，不截断）。
         as_of_date: 因果截止日期（YYYYMMDD 或 YYYY-MM-DD）；缺省取行情湖最新分区日。
         intraday_provider: 可选 1 分钟线提供器，缺省使用通达信 `fetch_tdx_1m_bars`（测试时可注入离线数据）。
 
@@ -313,21 +314,25 @@ def load_resampled_bars(
     """
     sym = SymbolNormalizer.normalize(code, exchange=exchange)
     parsed = parse_timeframe(tf)
-    limit_clamped = max(1, min(int(limit), 5000))
+    unlimited = limit is None or int(limit) <= 0
+    limit_clamped: int | None = None if unlimited else max(1, min(int(limit), 50000))
     end_td = (as_of_date or _latest_kline_date(reader.raw_dir)).replace("-", "")[:8]
     end_dt = datetime.strptime(end_td, "%Y%m%d").date()
 
     if not parsed.is_intraday:
         # ------------------------------------------------------------------
-        # 日线及以上周期路径：按目标周期与条数估算自然日回看缓冲，考虑周末与节假日停市余量
+        # 日线及以上周期路径：limit<=0 直接加载全量可用历史分区，否则按目标根数估算自然日回看缓冲
         # ------------------------------------------------------------------
-        if parsed.kind == "day":
-            lookback_days = max(45, int(limit_clamped * parsed.step * 1.7) + 45)
-        elif parsed.kind == "week":
-            lookback_days = max(120, limit_clamped * 8 + 60)
+        if limit_clamped is None:
+            start_td: str | None = None
         else:
-            lookback_days = max(400, limit_clamped * 34 + 60)
-        start_td = (end_dt - timedelta(days=lookback_days)).strftime("%Y%m%d")
+            if parsed.kind == "day":
+                lookback_days = max(45, int(limit_clamped * parsed.step * 1.7) + 45)
+            elif parsed.kind == "week":
+                lookback_days = max(120, limit_clamped * 8 + 60)
+            else:
+                lookback_days = max(400, limit_clamped * 34 + 60)
+            start_td = (end_dt - timedelta(days=lookback_days)).strftime("%Y%m%d")
 
         # 通过单股 LRU 缓存读取截止 end_td 的日频基线与 adj_factor/daily_basic（1D/1W/1M/复权切换 10ms 秒开）
         try:
@@ -360,13 +365,13 @@ def load_resampled_bars(
                 "bars": [],
             }
 
-        # 由 resampler 按窗口末端 adj_factor 动态前复权/重采样并截取最近 limit_clamped 根
+        # 由 resampler 按窗口末端 adj_factor 动态前复权/重采样；limit<=0 返回全量不截断
         resampled = resample_daily_bars(
             merged_rows,
             tf=parsed.canonical,
             adj=adj,  # type: ignore[arg-type]
         )
-        sliced = resampled[-limit_clamped:]
+        sliced = resampled if limit_clamped is None else resampled[-limit_clamped:]
         return {
             "code": sym.code,
             "exchange": sym.exchange,
@@ -382,13 +387,13 @@ def load_resampled_bars(
     #   1) 优先直读自选股本地沉淀仓 data/raw/intraday_1m/（只读秒开 + 深历史），盘中自动拼接实时增量；
     #   2) 冷门/新加自选股走实时通道：5m/15m/30m/60m 直拉原生分钟周期，自定义分钟（如 8m）拉 1m 重采样。
     # ------------------------------------------------------------------
-    need_1m = min(max(limit_clamped * parsed.step + 240, 480), 4800)
+    need_1m = 2400 if limit_clamped is None else min(max(limit_clamped * parsed.step + 240, 480), 4800)
     stored_1m = load_stored_1m_bars(
         reader.raw_dir,
         sym.code,
         sym.exchange,
         up_to_date=end_td if as_of_date else None,
-        max_bars=max(limit_clamped * parsed.step + 480, 4800),
+        max_bars=None if limit_clamped is None else max(limit_clamped * parsed.step + 480, 4800),
     )
 
     raw_minute_bars: list[dict[str, Any]] = []
@@ -411,7 +416,7 @@ def load_resampled_bars(
             except Exception as exc:
                 logger.debug(f"实时分钟增量拼接失败，降级返回本地沉淀 1m ({sym.full_code}): {exc}")
     else:
-        l2_days_needed = max(5, min(need_1m // 240 + 2, 30))
+        l2_days_needed = (15 if parsed.step == 1 else 40) if limit_clamped is None else max(5, min(need_1m // 240 + 2, 30))
         if as_of_date is not None:
             # 历史回溯模式优先读本地 8 年全市场 l2_bar_1m 底仓（毫秒级离线复盘任意股票）
             l2_hist = _load_l2_bar_1m_bars(
@@ -433,12 +438,12 @@ def load_resampled_bars(
                     if hasattr(intraday_provider, "fetch_bars"):
                         if parsed.step in _NATIVE_INTRADAY_STEPS:
                             native_freq = _NATIVE_INTRADAY_STEPS[parsed.step]
-                            native_cnt = min(max(limit_clamped + 40, 120), 1600)
+                            native_cnt = 1023 if limit_clamped is None else min(max(limit_clamped + 40, 120), 1600)
                             raw_minute_bars = list(
                                 intraday_provider.fetch_bars(sym.code, sym.exchange, freq=native_freq, count=native_cnt)
                             )
                         elif parsed.step > 5 and parsed.step % 5 == 0:
-                            need_5m = min(max(limit_clamped * (parsed.step // 5) + 48, 240), 2400)
+                            need_5m = 1023 if limit_clamped is None else min(max(limit_clamped * (parsed.step // 5) + 48, 240), 2400)
                             raw_minute_bars = list(
                                 intraday_provider.fetch_bars(sym.code, sym.exchange, freq="5m", count=need_5m)
                             )
@@ -548,7 +553,7 @@ def load_resampled_bars(
         adj=adj,  # type: ignore[arg-type]
         anchor_adj_factor=anchor_af,
     )
-    sliced = resampled[-limit_clamped:]
+    sliced = resampled if limit_clamped is None else resampled[-limit_clamped:]
     return {
         "code": sym.code,
         "exchange": sym.exchange,
