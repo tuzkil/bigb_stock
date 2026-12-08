@@ -75,12 +75,13 @@ export async function apiRequest(path, options = {}) {
     body = JSON.stringify(body);
   }
 
-  // 显式携带 credentials:"include"，同时兼容同源 HttpOnly Cookie 鉴权模式
+  // 显式携带 credentials:"include" 并禁用 HTTP 缓存，防止 Safari 复用到旧 K 线或旧配置
   const resp = await fetch(path, {
     method: options.method || "GET",
     headers,
     body,
     credentials: "include",
+    cache: "no-store",
   });
 
   // 鉴权拦截：遇到 401 且非登录/健康探测等免弹窗请求时，清空过期令牌并唤起登录框

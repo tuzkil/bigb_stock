@@ -15,7 +15,9 @@
 
 from __future__ import annotations
 
+import hashlib
 import os
+import re
 import threading
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
@@ -24,7 +26,7 @@ from pathlib import Path
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response, status
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, HTMLResponse
 from loguru import logger
 
 from bigb_stock.api.auth import (
@@ -158,6 +160,10 @@ def _validate_candidate_for_export(candidate: WatchItemRecord) -> None:
         )
 
 
+_HTML_ASSET_RE = re.compile(r"""((?:href|src)=["']/assets/(?:js|styles)/[A-Za-z0-9_./-]+)(?:\?[^"']*)?(["'])""")
+_JS_REL_IMPORT_RE = re.compile(r"""(from\s+["']\./[A-Za-z0-9_.-]+\.js)(?:\?[^"']*)?(["'])""")
+
+
 def _resolve_web_dir(explicit: str | Path | None) -> Path:
     """解析 Web 终端静态资源根目录：显式传参 > 环境变量 `BIGB_WEB_DIR` > 仓库根目录 `web/`。"""
     if explicit is not None:
@@ -166,6 +172,18 @@ def _resolve_web_dir(explicit: str | Path | None) -> Path:
     if env_dir:
         return Path(env_dir).resolve()
     return (Path(__file__).resolve().parents[3] / "web").resolve()
+
+
+def _compute_web_asset_version(web_dir: Path) -> str:
+    """根据 `web/` 下业务前端文件的路径、大小与修改时间生成短内容指纹，彻底杜绝 Safari ES 模块跨版缓存串台。"""
+    h = hashlib.sha1()
+    if web_dir.is_dir():
+        for p in sorted(web_dir.rglob("*")):
+            if not p.is_file() or "vendor" in p.parts:
+                continue
+            st = p.stat()
+            h.update(f"{p.relative_to(web_dir)}:{st.st_size}:{st.st_mtime_ns}\n".encode())
+    return h.hexdigest()[:10] or "dev"
 
 
 def create_app(
@@ -310,24 +328,25 @@ def create_app(
     # M6：暗色金融 Web 终端静态文件托管（受 PrivateNetworkGuardMiddleware 保护）
     # ------------------------------------------------------------------
 
+    web_asset_ver = _compute_web_asset_version(resolved_web_dir)
+    no_store_headers = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
+
     @app.get("/", include_in_schema=False)
-    def serve_web_index() -> FileResponse:
-        """返回暗色金融 Web 终端首页 `index.html`。"""
+    def serve_web_index() -> HTMLResponse:
+        """返回暗色金融 Web 终端首页 `index.html`，自动注入当前内容指纹防止 Safari 滞留旧版脚本。"""
         index_file = resolved_web_dir / "index.html"
         if not index_file.is_file():
             raise HTTPException(
                 status_code=status.HTTP_404_NOT_FOUND,
                 detail="Web terminal assets not found",
             )
-        return FileResponse(
-            index_file,
-            media_type="text/html; charset=utf-8",
-            headers={"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"},
-        )
+        html = index_file.read_text(encoding="utf-8")
+        html = _HTML_ASSET_RE.sub(rf"\1?v={web_asset_ver}\2", html)
+        return HTMLResponse(content=html, headers=no_store_headers)
 
     @app.get("/assets/{asset_path:path}", include_in_schema=False)
-    def serve_web_asset(asset_path: str) -> FileResponse:
-        """安全托管 Web 终端静态资源（严格拦截 `..`、隐藏点文件及符号链接逃逸；业务 JS/CSS 禁用强缓存防止 Safari 滞留旧版）。"""
+    def serve_web_asset(asset_path: str) -> Response:
+        """安全托管 Web 终端静态资源（严格拦截 `..`、隐藏点文件及符号链接逃逸；业务 JS 自动重写相对导入版本号防 Safari 缓存）。"""
         rel = Path(asset_path)
         if not asset_path or rel.is_absolute() or any(part in {"..", ""} or part.startswith(".") for part in rel.parts):
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
@@ -336,10 +355,16 @@ def create_app(
         if not target.is_relative_to(resolved_web_dir) or not target.is_file():
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Asset not found")
         if rel.parts and rel.parts[0] == "vendor":
-            headers = {"Cache-Control": "public, max-age=86400"}
-        else:
-            headers = {"Cache-Control": "no-store, no-cache, must-revalidate", "Pragma": "no-cache"}
-        return FileResponse(target, headers=headers)
+            return FileResponse(target, headers={"Cache-Control": "public, max-age=86400"})
+        if rel.parts and rel.parts[0] == "js" and target.suffix == ".js":
+            src = target.read_text(encoding="utf-8")
+            src = _JS_REL_IMPORT_RE.sub(rf"\1?v={web_asset_ver}\2", src)
+            return Response(
+                content=src,
+                media_type="application/javascript; charset=utf-8",
+                headers=no_store_headers,
+            )
+        return FileResponse(target, headers=no_store_headers)
 
     # ------------------------------------------------------------------
     # 健康检查与 JWT / HttpOnly Cookie 认证
@@ -496,12 +521,14 @@ def create_app(
     def get_bars(
         exchange: str,
         code: str,
+        response: Response,
         tf: Annotated[str, Query()] = "1D",
         adj: Annotated[str, Query()] = "qfq",
         limit: Annotated[int, Query(ge=0, le=50000)] = 0,
         as_of_date: Annotated[str | None, Query()] = None,
     ) -> dict[str, Any]:
         """只读拉取指定标的任意周期（日/多日/周/月/分钟）动态因果复权 K 线。"""
+        response.headers["Cache-Control"] = "no-store"
         try:
             return load_resampled_bars(
                 resolved_reader,

@@ -223,8 +223,16 @@ export class TerminalChartController {
     this.lastBars = Array.isArray(bars) ? bars : [];
     this.barsByTime.clear();
 
-    const width = this.mainEl.clientWidth || 640;
-    const height = this.mainEl.clientHeight || 340;
+    const visiblePanes =
+      this.subEl && indicators && Array.isArray(indicators.panes)
+        ? indicators.panes.filter((p) => p && p.visible !== false).slice(0, 4)
+        : [];
+    const subTotalHeight = visiblePanes.length * 116;
+    const wrapEl = this.mainEl.parentElement || this.mainEl;
+    const width = wrapEl.clientWidth || this.mainEl.clientWidth || 640;
+    const wrapHeight = wrapEl.clientHeight || this.mainEl.clientHeight || 460;
+    // 预先为可见副图预留固定高度，避免主图撑满父容器后把 X 轴与副图挤出 overflow:hidden 视口之外
+    const height = Math.max(200, wrapHeight - subTotalHeight);
     this.chart = window.LightweightCharts.createChart(
       this.mainEl,
       baseChartOptions(width, height, isIntraday)
@@ -351,27 +359,16 @@ export class TerminalChartController {
     // 5. 自选水平参考价位线（买区下沿/上沿、突破价、硬止损）
     this.setWatchLines(watchItem);
 
-    // 6. 时间轴联动副图：先过滤掉用户已隐藏的副图再取前 4 个，避免隐藏的旧副图把新叠加的副图（如 L2_FLOW）挤掉
-    if (this.subEl && indicators && Array.isArray(indicators.panes) && indicators.panes.length) {
-      const visiblePanes = indicators.panes.filter((p) => p && p.visible !== false);
-      if (visiblePanes.length) {
-        this._renderSubpanes(times, visiblePanes.slice(0, 4), width, isIntraday);
-      }
+    // 6. 时间轴联动副图：已在主图创建前预留高度，确保 X 轴与所有可见副图完整展示不裁切
+    if (visiblePanes.length) {
+      this._renderSubpanes(times, visiblePanes, width, isIntraday);
     }
 
-    // 全量历史较长时默认聚焦最新约 160 根保持 K 线清晰，向左拖拽/滚轮缩放即可无缝回看全部历史
+    // 全量历史较长时默认聚焦最新约 160 根保持 K 线清晰，点「全历史」或向左拖拽/滚轮缩放可无缝回看全部历史
     if (candleData.length > 180) {
-      const initRange = { from: candleData.length - 160, to: candleData.length + 5 };
-      this.chart.timeScale().setVisibleLogicalRange(initRange);
-      for (const sub of this.subCharts) {
-        try {
-          sub.chart.timeScale().setVisibleLogicalRange(initRange);
-        } catch {
-          // 忽略无数据副图时间轴同步异常
-        }
-      }
+      this.focusLogicalRange(candleData.length - 160, candleData.length + 5);
     } else {
-      this.chart.timeScale().fitContent();
+      this.fitAll();
     }
 
     // 7. 顶部十字光标 HUD 实时读数（默认展示最后一根 K 线，光标移出时自动恢复最新一根）
@@ -396,12 +393,14 @@ export class TerminalChartController {
       this.drawingLayer.attach(this.chart, this.candleSeries, this.lastBars, drawingKey);
     }
 
-    // 9. 监听容器尺寸变化，同步自适应缩放主图、画线层与所有副图画布宽度
+    // 9. 监听外层容器尺寸变化，动态按剩余高度重算主图与所有副图尺寸
     if (typeof ResizeObserver !== "undefined") {
       this.resizeObserver = new ResizeObserver(() => {
         if (!this.chart || !this.mainEl) return;
-        const w = this.mainEl.clientWidth;
-        const h = this.mainEl.clientHeight;
+        const container = this.mainEl.parentElement || this.mainEl;
+        const w = container.clientWidth || this.mainEl.clientWidth;
+        const totalH = container.clientHeight || this.mainEl.clientHeight;
+        const h = Math.max(200, totalH - this.subCharts.length * 116);
         if (w > 100 && h > 100) {
           this.chart.applyOptions({ width: w, height: h });
           for (const sub of this.subCharts) {
@@ -410,7 +409,34 @@ export class TerminalChartController {
           if (this.drawingLayer) this.drawingLayer.resize();
         }
       });
-      this.resizeObserver.observe(this.mainEl);
+      this.resizeObserver.observe(wrapEl);
+    }
+  }
+
+  /** 将主图与所有联动副图一键缩放到全部已加载历史 K 线范围。 */
+  fitAll() {
+    if (!this.chart) return;
+    this.chart.timeScale().fitContent();
+    for (const sub of this.subCharts) {
+      try {
+        sub.chart.timeScale().fitContent();
+      } catch {
+        // 忽略空副图缩放异常
+      }
+    }
+  }
+
+  /** 将主图与所有联动副图同步跳转到指定逻辑索引区间 `[from, to]`。 */
+  focusLogicalRange(from, to) {
+    if (!this.chart) return;
+    const range = { from, to };
+    this.chart.timeScale().setVisibleLogicalRange(range);
+    for (const sub of this.subCharts) {
+      try {
+        sub.chart.timeScale().setVisibleLogicalRange(range);
+      } catch {
+        // 忽略空副图范围同步异常
+      }
     }
   }
 

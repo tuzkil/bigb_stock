@@ -487,7 +487,9 @@ export class TerminalView {
       });
     }
 
-    // 6. 服务端暗色高清 PNG 导出
+    // 6. 一键全历史缩放、一键定位 L2 历史区间与服务端暗色高清 PNG 导出
+    document.getElementById("btn-fit-all")?.addEventListener("click", () => this.chart.fitAll());
+    document.getElementById("btn-jump-l2")?.addEventListener("click", () => this._jumpToL2View());
     document.getElementById("btn-export-png")?.addEventListener("click", () => this._exportPng());
 
     // 7. 图表多实例指标预设切换、保存与增量添加实例
@@ -1028,15 +1030,28 @@ export class TerminalView {
       // 若期间用户已切到新标的或新周期，直接丢弃过期响应防画面闪烁串台
       if (reqSeq !== this._chartReqSeq) return;
       this.lastBars = barRes.bars || [];
+      const barsMetaEl = document.getElementById("active-bars-meta");
       if (!this.lastBars.length) {
+        if (barsMetaEl) barsMetaEl.textContent = `${reqTf} · 0根`;
         this.chart.destroy();
         this._setChartStatus(`暂无 ${code}.${exchange} (${reqTf}) 数据，请检查行情源或切换周期`, { empty: true });
         return;
       }
+      const firstBar = this.lastBars[0];
+      const lastBar = this.lastBars[this.lastBars.length - 1];
+      const fmtDay = (b) => {
+        const raw = String(b.time || b.trade_date || "");
+        return raw.length === 8 && /^\d+$/.test(raw) ? `${raw.slice(0, 4)}-${raw.slice(4, 6)}-${raw.slice(6, 8)}` : raw.slice(0, 10);
+      };
+      const l2Days = this.lastBars.reduce((acc, b) => acc + (b.l2_total_large_net_ratio != null ? 1 : 0), 0);
+      if (barsMetaEl) {
+        const rangeTxt = `${fmtDay(firstBar)}~${fmtDay(lastBar)}`;
+        barsMetaEl.textContent = `${this.lastBars.length}根 (${rangeTxt})${l2Days ? ` · L2 ${l2Days}天` : ""}`;
+      }
       const startEl = document.getElementById("c-start-date");
       const endEl = document.getElementById("c-end-date");
       const firstTd = this.lastBars[Math.max(0, this.lastBars.length - 30)].trade_date || "";
-      const lastTd = this.lastBars[this.lastBars.length - 1].trade_date || "";
+      const lastTd = lastBar.trade_date || "";
       if (startEl && firstTd) startEl.value = firstTd;
       if (endEl && lastTd) endEl.value = lastTd;
       await this._refreshIndicatorsAndRender();
@@ -1046,6 +1061,49 @@ export class TerminalView {
       this._setChartStatus(`加载 ${reqTf} 失败：${err.message}`, { empty: true });
       showToast(`加载 K 线失败：${err.message}`, true);
     }
+  }
+
+  /** 一键确保 `L2_FLOW(5,20)` 开启并把视口直接定位到最新有 L2 数据的区间。 */
+  async _jumpToL2View() {
+    if (/m$/.test(this.tf)) {
+      this.tf = "1D";
+      document.querySelectorAll("#tf-pills button").forEach((b) => {
+        b.classList.toggle("active", b.dataset.tf === "1D");
+      });
+      await this.loadChart();
+    }
+    if (!this.lastBars.length) return;
+    let lastL2Idx = -1;
+    for (let i = this.lastBars.length - 1; i >= 0; i--) {
+      if (this.lastBars[i].l2_total_large_net_ratio != null) {
+        lastL2Idx = i;
+        break;
+      }
+    }
+    if (lastL2Idx < 0) {
+      showToast("当前标的已加载区间暂无 L2 日频数据", true);
+      return;
+    }
+    const existing = this.instances.find((x) => x.template_id === "L2_FLOW");
+    if (existing) {
+      existing.visible = true;
+    } else {
+      const seq = (this._instSeq = (this._instSeq || 0) + 1);
+      this.instances.push({
+        instance_id: `l2_flow_${Date.now().toString(36).slice(-5)}_${seq}`,
+        template_id: "L2_FLOW",
+        params: { short: 5, long: 20 },
+        style: { color: "#f59e0b" },
+        visible: true,
+        pane: "sub",
+      });
+    }
+    this._renderIndicatorChips();
+    await this._refreshIndicatorsAndRender();
+    const fromIdx = Math.max(0, lastL2Idx - 140);
+    const toIdx = Math.min(this.lastBars.length + 5, lastL2Idx + 20);
+    this.chart.focusLogicalRange(fromIdx, toIdx);
+    showToast("已定位至 L2 净吸筹/派发历史区间");
   }
 
   /** 将已缓存的 `lastBars` 与当前多实例指标配置发往后端计算，随后统一交由图表控制器重绘。 */

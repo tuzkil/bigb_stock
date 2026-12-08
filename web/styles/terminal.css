@@ -382,7 +382,8 @@ body {
 
 .chart-canvas-wrap {
   flex: 1;
-  min-height: 440px;
+  min-height: 0;
+  overflow: hidden;
   display: flex;
   flex-direction: column;
   background: var(--bg-panel);
@@ -415,8 +416,9 @@ body {
 
 .chart-main {
   flex: 1;
-  min-height: 320px;
+  min-height: 180px;
   width: 100%;
+  overflow: hidden;
   position: relative;
 }
 
@@ -430,6 +432,7 @@ body {
 .chart-subpanes {
   display: flex;
   flex-direction: column;
+  flex-shrink: 0;
 }
 
 .subpane-wrapper {

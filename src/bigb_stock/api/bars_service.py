@@ -156,10 +156,14 @@ def _load_daily_merged_cached(
     if bars_pl.is_empty():
         return []
 
+    # 用日线实际最早交易日裁剪附属表分区扫描范围，避免全量模式下白扫 2018-2021 等无日线对应年份的 L2 分区
+    actual_min_td = bars_pl["trade_date"].min()
+    join_start_td = str(actual_min_td) if actual_min_td else start_td
+
     try:
         db_pl = reader.load_daily_basic_up_to(
             as_of_date=end_td,
-            start_date=start_td,
+            start_date=join_start_td,
             symbols=[(code, exchange)],
             columns=[
                 "code",
@@ -184,7 +188,7 @@ def _load_daily_merged_cached(
         l2_pl = reader.load_optional_table_up_to(
             "l2_daily_micro",
             as_of_date=end_td,
-            start_date=start_td,
+            start_date=join_start_td,
             symbols=[(code, exchange)],
             columns=[
                 "code",
@@ -372,6 +376,7 @@ def load_resampled_bars(
             adj=adj,  # type: ignore[arg-type]
         )
         sliced = resampled if limit_clamped is None else resampled[-limit_clamped:]
+        l2_days = sum(1 for b in sliced if b.get("l2_total_large_net_ratio") is not None)
         return {
             "code": sym.code,
             "exchange": sym.exchange,
@@ -379,6 +384,9 @@ def load_resampled_bars(
             "timeframe": parsed.canonical,
             "adj": sliced[-1]["adj"] if sliced else adj.lower(),
             "count": len(sliced),
+            "start_date": sliced[0]["trade_date"] if sliced else None,
+            "end_date": sliced[-1]["trade_date"] if sliced else None,
+            "l2_days": l2_days,
             "bars": sliced,
         }
 

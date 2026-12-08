@@ -815,20 +815,24 @@ class PointInTimeReader:
         con = self._connect()
         try:
             src_sql = f"read_parquet({files!r}, hive_partitioning=false, union_by_name=true)"
-            cols = _parquet_columns(con, src_sql)
+            cols = _parquet_columns_for_files(con, files)
             td_expr = _duckdb_date_str_expr("t.trade_date")
 
             has_code_exch = "code" in cols and "exchange" in cols
             sym_join_sql = ""
+            sym_where_sql = ""
+            sym_params: list[Any] = []
             if sym_pairs and has_code_exch:
-                _register_symbol_filter(con, sym_pairs, "_sym_filter")
-                sym_join_sql = "INNER JOIN _sym_filter sf ON t.code = sf.code AND t.exchange = sf.exchange"
+                sym_join_sql, sym_where_sql, sym_params, _ = _build_symbol_filter(con, sym_pairs, "t")
 
             where = [f"{td_expr} <= ?"]
             params: list[Any] = [as_of_str]
             if start_str is not None:
                 where.append(f"{td_expr} >= ?")
                 params.append(start_str)
+            if sym_where_sql:
+                where.append(sym_where_sql)
+                params.extend(sym_params)
 
             order_sql = f"ORDER BY t.code, t.exchange, {td_expr}" if has_code_exch else f"ORDER BY {td_expr}"
             if columns is None:
